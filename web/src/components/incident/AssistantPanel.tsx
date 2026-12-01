@@ -166,12 +166,11 @@ export function AssistantPanel({ clusterId }: { clusterId: string }) {
         )}
 
         {mutation.isError && !isAbortError && (
-          <div className="my-2 rounded-lg border border-destructive/30 bg-destructive/10 px-3 py-2 text-xs text-destructive">
+          <div role="alert" className="my-2 rounded-lg border border-destructive/30 bg-destructive/10 px-3 py-2 text-xs text-destructive">
             <p className="font-medium">AI Assistant chưa trả lời được câu hỏi này.</p>
             <p className="mt-0.5 text-destructive/80">
               {mutation.error instanceof Error ? mutation.error.message : "Có lỗi, thử lại."}
-              {" "}— có thể do câu hỏi cần tra cứu nhiều, vượt quá thời gian chờ. Nội dung đã được
-              khôi phục vào ô nhập, thử hỏi ngắn gọn/cụ thể hơn rồi gửi lại.
+              {" "}Câu hỏi đã được khôi phục vào ô nhập. Bạn có thể sửa rồi gửi lại.
             </p>
           </div>
         )}

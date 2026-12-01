@@ -14,7 +14,7 @@ from __future__ import annotations
 import json
 import logging
 import re
-from collections.abc import Iterator
+from collections.abc import Generator, Iterator
 from datetime import datetime, timezone
 from types import SimpleNamespace
 
@@ -24,6 +24,11 @@ from . import config
 from .tools import MAX_STACK_TRACE_CHARS, ToolExecutor, tool_schemas
 
 logger = logging.getLogger("query-api.assistant")
+
+
+class EmptyAssistantResponse(RuntimeError):
+    """The model finished a round without text or a tool call."""
+
 
 # Client OpenAI dung lai giua cac request: moi lan khoi tao moi la 1 connection
 # pool httpx moi + 1 bat tay TLS moi + init lai wrapper Langfuse, cong vao do
@@ -157,7 +162,7 @@ def _to_openai_message(entry: dict) -> dict:
     return message
 
 
-def _collect_stream(response) -> Iterator[dict]:
+def _collect_stream(response) -> Generator[dict, None, tuple[SimpleNamespace, str | None]]:
     """Gom cac chunk cua mot lan goi stream=True thanh MOT message co cung hinh
     dang voi ban non-stream (`.content`, `.tool_calls`), dong thoi yield tung
     doan chu ngay khi model sinh ra de router day ra SSE.
@@ -168,10 +173,16 @@ def _collect_stream(response) -> Iterator[dict]:
     """
     content: list[str] = []
     calls: dict[int, dict] = {}
+    finish_reason = None
     for chunk in response:
         if not chunk.choices:
             continue  # chunk cuoi chi chua usage/content filter, khong co delta
-        delta = chunk.choices[0].delta
+        choice = chunk.choices[0]
+        if choice.finish_reason is not None:
+            finish_reason = choice.finish_reason
+        delta = choice.delta
+        if delta is None:
+            continue
         if delta.content:
             content.append(delta.content)
             yield {"delta": delta.content}
@@ -192,7 +203,7 @@ def _collect_stream(response) -> Iterator[dict]:
                             function=SimpleNamespace(name=call["name"], arguments=call["arguments"]))
             for _index, call in sorted(calls.items())
         ] or None,
-    )
+    ), finish_reason
 
 
 def run_chat_turn(
@@ -235,6 +246,12 @@ def stream_chat_turn(
         {"role": "user", "content": _build_untrusted_logs(cluster, logs)},
     ]
     for entry in _trim_history(history, config.MAX_HISTORY_MESSAGES) + new_messages:
+        if (
+            entry["role"] == "assistant"
+            and not entry.get("tool_calls")
+            and not (entry.get("content") or "").strip()
+        ):
+            continue
         openai_messages.append(_to_openai_message(entry))
 
     for round_index in range(config.MAX_TOOL_ROUNDS):
@@ -260,10 +277,22 @@ def stream_chat_turn(
             )
             # Khi stream, loi mang/quota chi noi len luc doc chunk nen phan gom
             # chunk phai nam trong cung try de _record_call(False) khong bi bo sot.
-            message = (yield from _collect_stream(response)) if stream else response.choices[0].message
+            if stream:
+                message, finish_reason = yield from _collect_stream(response)
+            else:
+                choice = response.choices[0] if response.choices else None
+                message = choice.message if choice is not None else None
+                finish_reason = choice.finish_reason if choice is not None else None
         except Exception as exc:  # noqa: BLE001 - ghi nhan roi nem tiep cho router xu ly
             _record_call(False, type(exc).__name__)
             raise
+        if message is None or (not message.tool_calls and not (message.content or "").strip()):
+            _record_call(False, EmptyAssistantResponse.__name__)
+            logger.warning(
+                "assistant_empty_response finish_reason=%s round=%d stream=%s",
+                finish_reason or "unknown", round_index + 1, stream,
+            )
+            raise EmptyAssistantResponse("Mô hình chưa tạo được nội dung trả lời.")
         _record_call(True)
 
         assistant_entry: dict = {

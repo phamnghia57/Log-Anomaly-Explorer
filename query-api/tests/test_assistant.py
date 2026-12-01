@@ -148,8 +148,8 @@ def fake_message(content=None, tool_calls=None):
     return SimpleNamespace(content=content, tool_calls=tool_calls)
 
 
-def fake_response(message):
-    return SimpleNamespace(choices=[SimpleNamespace(message=message)])
+def fake_response(message, finish_reason=None):
+    return SimpleNamespace(choices=[SimpleNamespace(message=message, finish_reason=finish_reason)])
 
 
 class FakeOpenAI:
@@ -166,7 +166,7 @@ class FakeOpenAI:
         self.chat = SimpleNamespace(completions=SimpleNamespace(create=self._create))
 
     def _create(self, **kwargs):
-        self.calls.append(kwargs)
+        self.calls.append({**kwargs, "messages": list(kwargs["messages"])})
         if not self._responses:
             raise AssertionError("FakeOpenAI het response da chuan bi - goi qua nhieu lan")
         return self._responses.pop(0)
@@ -607,14 +607,11 @@ class TestTrimHistory:
         resp = client.post("/assistant/clusters/c1/conversation/messages", json={"message": "moi"})
 
         assert resp.status_code == 200
-        # FakeOpenAI giu THAM CHIEU toi chinh list openai_messages, ma list do
-        # con duoc append cau tra loi sau khi goi -> chi kiem phan dau (4 phan
-        # tu da gui luc goi), khong so sanh ca list.
         sent = holder["instance"].calls[0]["messages"]
         # system + untrusted_logs + 2 message cu gan nhat + user moi (khong phai
         # ca 6 cai cu)
-        assert [m["role"] for m in sent[:5]] == ["system", "user", "user", "user", "user"]
-        assert [m["content"] for m in sent[2:5]] == ["cu 4", "cu 5", "moi"]
+        assert [m["role"] for m in sent] == ["system", "user", "user", "user", "user"]
+        assert [m["content"] for m in sent[2:]] == ["cu 4", "cu 5", "moi"]
         assert all(m.get("content") != "cu 0" for m in sent)
         # Nhung LUU thi van day du: 6 cu + user moi + tra loi cua assistant.
         assert len(conversations.docs["c1"]["messages"]) == 8
@@ -759,9 +756,12 @@ class TestAssistantHealth:
 # DAT O CUOI FILE co y: test loi o day ghi _last_call = that bai, ma
 # TestAssistantHealth phia tren doc dung gia tri do (xem service._record_call).
 
-def fake_chunk(content=None, tool_calls=None):
+def fake_chunk(content=None, tool_calls=None, finish_reason=None):
     return SimpleNamespace(choices=[
-        SimpleNamespace(delta=SimpleNamespace(content=content, tool_calls=tool_calls)),
+        SimpleNamespace(
+            delta=SimpleNamespace(content=content, tool_calls=tool_calls),
+            finish_reason=finish_reason,
+        ),
     ])
 
 
@@ -787,28 +787,30 @@ def patch_openai_stream(monkeypatch, chunk_batches):
     return calls
 
 
+def post_stream(message="hi"):
+    return client.post("/assistant/clusters/c1/conversation/messages",
+                       json={"message": message},
+                       headers={"Accept": "text/event-stream"})
+
+
+def sse_events(response):
+    return [json.loads(line[len("data: "):])
+            for line in response.text.splitlines() if line.startswith("data: ")]
+
+
 class TestStreamingSSE:
     """CUNG endpoint POST .../messages, chon dang tra ve theo header Accept."""
-
-    def post_stream(self, message="hi"):
-        return client.post("/assistant/clusters/c1/conversation/messages",
-                           json={"message": message},
-                           headers={"Accept": "text/event-stream"})
-
-    def events(self, response):
-        return [json.loads(line[len("data: "):])
-                for line in response.text.splitlines() if line.startswith("data: ")]
 
     def test_day_tung_doan_chu_roi_gui_ca_hoi_thoai_o_cuoi(self, clusters, conversations,
                                                            azure_openai_env, monkeypatch):
         clusters.records = [record("c1")]
         patch_openai_stream(monkeypatch, [[fake_chunk("Nguyen "), fake_chunk("nhan: X"), fake_chunk()]])
 
-        resp = self.post_stream("Loi nay la gi?")
+        resp = post_stream("Loi nay la gi?")
 
         assert resp.status_code == 200
         assert resp.headers["content-type"].startswith("text/event-stream")
-        events = self.events(resp)
+        events = sse_events(resp)
         assert [e["delta"] for e in events if "delta" in e] == ["Nguyen ", "nhan: X"]
         conversation = events[-1]["conversation"]
         assert [m["role"] for m in conversation["messages"]] == ["user", "assistant"]
@@ -828,9 +830,9 @@ class TestStreamingSSE:
             [fake_chunk("Score dang tang dan.")],
         ])
 
-        resp = self.post_stream("Xu huong the nao?")
+        resp = post_stream("Xu huong the nao?")
 
-        events = self.events(resp)
+        events = sse_events(resp)
         assert [e["tool"] for e in events if "tool" in e] == ["get_cluster_history"]
         messages = events[-1]["conversation"]["messages"]
         assert [m["role"] for m in messages] == ["user", "assistant", "tool", "assistant"]
@@ -862,10 +864,10 @@ class TestStreamingSSE:
 
         monkeypatch.setattr(assistant_service, "OpenAI", factory)
 
-        resp = self.post_stream()
+        resp = post_stream()
 
         assert resp.status_code == 200
-        assert self.events(resp)[-1]["error"] == "AI Assistant loi: PermissionError"
+        assert sse_events(resp)[-1]["error"] == "AI Assistant loi: PermissionError"
         assert conversations.docs == {}  # khong luu hoi thoai nua voi
 
     def test_cum_khong_ton_tai_van_la_404_that(self, clusters, conversations, azure_openai_env):
@@ -873,3 +875,100 @@ class TestStreamingSSE:
         resp = client.post("/assistant/clusters/khong-co/conversation/messages",
                            json={"message": "hi"}, headers={"Accept": "text/event-stream"})
         assert resp.status_code == 404
+
+
+@pytest.mark.parametrize("stream", [False, True], ids=["json", "sse"])
+@pytest.mark.parametrize(("content", "finish_reason", "has_choice"), [
+    pytest.param(None, "length", True, id="token-limit"),
+    pytest.param(" \t\n", "stop", True, id="whitespace"),
+    pytest.param("", None, True, id="unknown-reason"),
+    pytest.param(None, None, False, id="no-choices"),
+])
+def test_empty_model_response_keeps_existing_conversation(
+    stream, content, finish_reason, has_choice, clusters, conversations, azure_openai_env,
+    monkeypatch, caplog,
+):
+    clusters.records = [record("c1")]
+    existing = conversations.save("c1", [
+        {"role": "user", "content": "Câu hỏi cũ", "created_at": "2026-10-29T00:00:00Z"},
+        {"role": "assistant", "content": "Câu trả lời cũ", "created_at": "2026-10-29T00:00:01Z"},
+    ])
+    monkeypatch.setattr(assistant_service, "_last_call", {"ok": None, "error": None, "at": None})
+    usage_chunk = SimpleNamespace(choices=[])
+    error = "Mô hình chưa tạo được nội dung trả lời."
+
+    if stream:
+        terminal = SimpleNamespace(choices=[SimpleNamespace(delta=None, finish_reason=finish_reason)])
+        chunks = [fake_chunk(content), terminal, usage_chunk] if has_choice else [usage_chunk]
+        calls = patch_openai_stream(monkeypatch, [chunks])
+        resp = post_stream("Câu hỏi mới")
+        assert resp.status_code == 200
+        events = sse_events(resp)
+        assert events[-1] == {"error": error}
+        assert all("conversation" not in event for event in events)
+    else:
+        response = fake_response(fake_message(content), finish_reason) if has_choice else usage_chunk
+        holder = patch_openai(monkeypatch, [response])
+        resp = client.post("/assistant/clusters/c1/conversation/messages", json={"message": "Câu hỏi mới"})
+        assert resp.status_code == 502
+        assert resp.json() == {"detail": error}
+        calls = holder["instance"].calls
+
+    assert len(calls) == 1
+    assert conversations.get("c1") is existing
+    status = client.get("/assistant/health").json()
+    assert status["status"] == "lỗi gọi gần nhất: EmptyAssistantResponse"
+    assert status["last_call_at"] is not None
+    warnings = [item.message for item in caplog.records if item.message.startswith("assistant_empty_response")]
+    assert warnings == [f"assistant_empty_response finish_reason={finish_reason or 'unknown'} round=1 stream={stream}"]
+
+
+def test_empty_response_after_tool_call_does_not_persist_partial_turn(
+    clusters, conversations, azure_openai_env, monkeypatch, caplog,
+):
+    clusters.records = [record("c1")]
+    monkeypatch.setattr(assistant_config, "MAX_TOOL_ROUNDS", 2)
+    monkeypatch.setattr(assistant_service, "_last_call", {"ok": None, "error": None, "at": None})
+    calls = patch_openai_stream(monkeypatch, [
+        [fake_chunk(tool_calls=[fake_tool_call_delta(0, id_="call_1", name="get_cluster_history",
+                                                    arguments="{}")], finish_reason="tool_calls")],
+        [fake_chunk(finish_reason="content_filter")],
+    ])
+
+    response = post_stream()
+
+    assert sse_events(response) == [
+        {"tool": "get_cluster_history"},
+        {"error": "Mô hình chưa tạo được nội dung trả lời."},
+    ]
+    assert len(calls) == 2
+    assert conversations.get("c1") is None
+    assert "assistant_empty_response finish_reason=content_filter round=2 stream=True" in caplog.messages
+
+
+def test_legacy_empty_answers_are_skipped_in_model_context(
+    clusters, conversations, azure_openai_env, monkeypatch,
+):
+    clusters.records = [record("c1")]
+    created_at = "2026-10-29T00:00:00Z"
+    tool_call = {"id": "call_1", "name": "get_cluster_history", "arguments": "{}"}
+    history = [
+        {"role": "user", "content": "Câu hỏi cũ", "created_at": created_at},
+        {"role": "assistant", "content": None, "tool_calls": [tool_call], "created_at": created_at},
+        {"role": "tool", "content": "{}", "tool_call_id": "call_1", "created_at": created_at},
+        {"role": "assistant", "content": None, "created_at": created_at},
+        {"role": "assistant", "content": "  ", "created_at": created_at},
+    ]
+    conversations.save("c1", history)
+    holder = patch_openai(monkeypatch, [fake_response(fake_message("Có nội dung"), "stop")])
+
+    resp = client.post("/assistant/clusters/c1/conversation/messages", json={"message": "Câu hỏi mới"})
+
+    assert resp.status_code == 200
+    sent = holder["instance"].calls[0]["messages"]
+    assert [(entry["role"], entry["content"]) for entry in sent[2:]] == [
+        ("user", "Câu hỏi cũ"), ("assistant", None), ("tool", "{}"), ("user", "Câu hỏi mới"),
+    ]
+    assert sent[3]["tool_calls"][0]["id"] == sent[4]["tool_call_id"] == "call_1"
+    assert resp.json()["messages"][:len(history)] == history
+    assert resp.json()["messages"][-1]["content"] == "Có nội dung"

@@ -16,7 +16,7 @@ from pydantic import BaseModel, Field
 from ingestion.src.storage import StorageError
 
 from . import config
-from .service import last_call_status, run_chat_turn, stream_chat_turn
+from .service import EmptyAssistantResponse, last_call_status, run_chat_turn, stream_chat_turn
 
 logger = logging.getLogger("query-api.assistant")
 
@@ -112,6 +112,8 @@ def _sse_events(repository, cluster_id: str, history: list[dict], created_at: st
                 continue
             saved = repository.save(cluster_id, history + event["messages"], created_at=created_at)
             yield _sse({"conversation": {"cluster_id": cluster_id, "messages": saved["messages"]}})
+    except EmptyAssistantResponse as exc:
+        yield _sse({"error": str(exc)})
     except Exception as exc:  # noqa: BLE001 - giong nhanh JSON: khong lam sap service
         logger.exception("Assistant chat (stream) that bai cho cum %s", cluster_id)
         yield _sse({"error": f"AI Assistant loi: {type(exc).__name__}"})
@@ -162,6 +164,8 @@ def post_message(cluster_id: str, payload: ChatRequest, request: Request):
 
     try:
         new_messages = run_chat_turn(**turn)
+    except EmptyAssistantResponse as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from None
     except StorageError:
         raise
     except Exception as exc:  # noqa: BLE001 - loi tu OpenAI/Langfuse khong duoc lam sap service

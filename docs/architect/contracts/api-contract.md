@@ -243,7 +243,8 @@ thoại đã lưu sau lượt này (không chỉ tin nhắn mới).
 - Response 404: `cluster_id` không tồn tại.
 - Response 503: thiếu `AZURE_OPENAI_API_KEY`/`AZURE_OPENAI_ENDPOINT`, hoặc kho hội thoại/cụm chưa
   sẵn sàng (`STORAGE_BACKEND=memory`).
-- Response 502: lỗi gọi Azure OpenAI (timeout, quota, …) — không làm sập service.
+- Response 502: lỗi gọi Azure OpenAI (timeout, quota, …) hoặc lượt kết thúc với phản hồi rỗng.
+  Với phản hồi rỗng, `detail` là `Mô hình chưa tạo được nội dung trả lời.` và lượt hỏi không được lưu.
 
 **Streaming (cùng endpoint, chọn theo header `Accept`)**: gửi `Accept: text/event-stream` thì
 nhận đúng nội dung đó dưới dạng SSE, đẩy dần từng đoạn chữ ngay khi model sinh ra (thấy chữ đầu
@@ -259,8 +260,8 @@ dòng trống, với đúng một trong các khoá:
 | `error` | Lỗi xảy ra **sau khi** stream đã bắt đầu — HTTP status lúc đó đã là 200 nên không đổi được nữa (tương đương 502 của nhánh JSON) |
 
 Lỗi xảy ra **trước** khi stream bắt đầu (404 cụm không tồn tại, 503 thiếu cấu hình) vẫn trả HTTP
-status thật như nhánh JSON. Nếu stream kết thúc mà chưa có event `conversation` thì lượt chat đã
-bị ngắt giữa đường — client phải coi là lỗi, không được ghi hội thoại thiếu vào cache.
+status thật như nhánh JSON. Nếu phản hồi rỗng, server gửi event `error` với thông báo giống nhánh JSON
+rồi kết thúc stream, không lưu lượt hỏi. Client chỉ cập nhật cache hội thoại khi nhận event `conversation`.
 
 ### `GET /assistant/health`
 Tình trạng AI Assistant cho trang "Trạng thái hệ thống" — **không yêu cầu token** (giống
