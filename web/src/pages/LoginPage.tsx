@@ -13,6 +13,7 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { ThemeMenu } from "@/components/layout/ThemeMenu";
 import { safeReturnTo } from "@/lib/auth-navigation";
 
 const loginSchema = z.object({
@@ -63,7 +64,10 @@ export function LoginPage() {
         </div>
         <Card>
           <CardHeader className="gap-2">
-            <h1 className="text-xl font-semibold">Đăng nhập quản trị</h1>
+            <div className="flex items-center justify-between gap-3">
+              <h1 className="text-xl font-semibold">Đăng nhập quản trị</h1>
+              <ThemeMenu />
+            </div>
             <CardDescription>Đăng nhập để tra cứu log và theo dõi các cụm bất thường.</CardDescription>
           </CardHeader>
           <CardContent>
