@@ -8,5 +8,5 @@ export function ExportLogs({ logs, total }: { logs: StructuredLog[]; total: numb
     link.href = url; link.download = "logs.json"; link.click();
     setTimeout(() => URL.revokeObjectURL(url), 1000);
   }
-  return <div className="flex flex-wrap items-center gap-3 text-sm"><button type="button" className="rounded-md border px-3 py-1 hover:bg-accent" disabled={!logs.length} onClick={download}>Xu?t log ?ang hi?n th? (JSON)</button>{total > logs.length && <span className="text-muted-foreground">Ch? xu?t {logs.length} trong {total} k?t qu? ?? t?i.</span>}</div>;
+  return <div className="flex flex-wrap items-center gap-3 text-sm"><button type="button" className="rounded-md border px-3 py-1 hover:bg-accent" disabled={!logs.length} onClick={download}>Xuất log đang hiển thị (JSON)</button>{total > logs.length && <span className="text-muted-foreground">Chỉ xuất {logs.length} trong {total} kết quả đã tải.</span>}</div>;
 }

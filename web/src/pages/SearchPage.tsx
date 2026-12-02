@@ -25,7 +25,7 @@ export function SearchPage() {
 
   useEffect(() => {
     if (traceIdFromUrl) {
-      setParams({ trace_id: traceIdFromUrl });
+      setParams((previous) => previous.trace_id === traceIdFromUrl ? previous : { trace_id: traceIdFromUrl });
       setHasSearched(true);
     }
   }, [traceIdFromUrl]);

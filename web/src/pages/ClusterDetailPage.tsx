@@ -72,7 +72,7 @@ export function ClusterDetailPage() {
                   <ClusterStatusBadge status={cluster.status} />
                   <span className="font-mono text-xs text-muted-foreground">{cluster.cluster_id}</span>
                   <CopyValue value={cluster.cluster_id} label="cluster ID" />
-                  <CopyValue value={window.location.href} label="li?n k?t" />
+                  <CopyValue value={window.location.href} label="liên kết" />
                 </div>
                 <h2 className="mb-4 break-words font-mono text-lg font-semibold">
                   {cluster.signature || "(không có signature)"}
