@@ -5,6 +5,7 @@ import { useSearchLogs, useSearchAggregations } from "@/lib/queries";
 import { AppShell } from "@/components/layout/AppShell";
 import { SearchForm, type SearchFormValues } from "@/components/SearchForm";
 import { LogTable } from "@/components/LogTable";
+import { ExportLogs } from "@/components/ExportLogs";
 import { SavedSearch } from "@/components/SavedSearch";
 import { Skeleton } from "@/components/ui/skeleton";
 
@@ -102,6 +103,7 @@ export function SearchPage() {
 
         {!isFetching && data && (
           <>
+            <ExportLogs logs={data.results} total={data.total} />
             <p className="text-xs text-muted-foreground">{data.total} kết quả</p>
             <LogTable logs={data.results} onTraceClick={(traceId) => setUrlParams({ trace_id: traceId })} />
           </>
