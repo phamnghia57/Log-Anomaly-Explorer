@@ -5,6 +5,7 @@ import { useSearchLogs, useSearchAggregations } from "@/lib/queries";
 import { AppShell } from "@/components/layout/AppShell";
 import { SearchForm, type SearchFormValues } from "@/components/SearchForm";
 import { LogTable } from "@/components/LogTable";
+import { SavedSearch } from "@/components/SavedSearch";
 import { Skeleton } from "@/components/ui/skeleton";
 
 // Keep ECharts out of the initial bundle; load it only when search aggregates are displayed.
@@ -45,7 +46,8 @@ export function SearchPage() {
               tren URL doi (vd. bam trace trong ket qua search ngay tren trang nay) -
               react-hook-form chi ap dung defaultValues luc mount, khong tu dong
               cap nhat khi props doi neu khong co key. */}
-          <SearchForm key={`${traceIdFromUrl ?? "empty"}:${params.level ?? ""}:${params.service ?? ""}`} defaultValues={{ ...params, trace_id: traceIdFromUrl ?? params.trace_id }} onSubmit={runSearch} />
+          <SavedSearch params={params} onLoad={(values) => { setParams(values); setHasSearched(true); setUrlParams(values.trace_id ? { trace_id: values.trace_id } : {}); }} />
+          <SearchForm key={JSON.stringify(params)} defaultValues={{ ...params, trace_id: traceIdFromUrl ?? params.trace_id }} onSubmit={runSearch} />
         </div>
 
         {isError && (
