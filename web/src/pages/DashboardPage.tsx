@@ -30,7 +30,7 @@ export function DashboardPage() {
   // bao giai refetch vo han, UI ket o loading mai (da gap that, xem commit
   // nay). useMemo khoa `since` lai, chi tinh lai khi NGUOI DUNG doi `range`.
   const since = useMemo(() => sinceFromRange(range), [range]);
-  const { data, isLoading, isFetching, isError, error, refetch } = useClusters(since, autoRefreshMs);
+  const { data, isLoading, isFetching, isError, error, refetch, dataUpdatedAt } = useClusters(since, autoRefreshMs);
   const { data: lastProcessedAt } = useClusteringHeartbeat(autoRefreshMs === false || !data ? false : 5_000);
   const seenHeartbeat = useRef<string | null | undefined>(undefined);
   useEffect(() => {
@@ -63,6 +63,8 @@ export function DashboardPage() {
             isFetching={isFetching}
           />
         </div>
+
+        <p role="status" className="text-xs text-muted-foreground">{isFetching ? "?ang c?p nh?t d? li?u?" : dataUpdatedAt ? `C?p nh?t g?n nh?t: ${new Date(dataUpdatedAt).toLocaleString("vi-VN")}` : "Ch?a c? d? li?u c?p nh?t."}</p>
 
         {isLoading && (
           <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
