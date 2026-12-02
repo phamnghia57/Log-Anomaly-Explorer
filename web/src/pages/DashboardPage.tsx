@@ -64,7 +64,7 @@ export function DashboardPage() {
           />
         </div>
 
-        <p role="status" className="text-xs text-muted-foreground">{isFetching ? "?ang c?p nh?t d? li?u?" : dataUpdatedAt ? `C?p nh?t g?n nh?t: ${new Date(dataUpdatedAt).toLocaleString("vi-VN")}` : "Ch?a c? d? li?u c?p nh?t."}</p>
+        <p role="status" className="text-xs text-muted-foreground">{isFetching ? "Đang cập nhật dữ liệu…" : dataUpdatedAt ? `Cập nhật gần nhất: ${new Date(dataUpdatedAt).toLocaleString("vi-VN")}` : "Chưa có dữ liệu cập nhật."}</p>
 
         {isLoading && (
           <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">

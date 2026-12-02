@@ -19,7 +19,7 @@ export function ClusterGrid({ clusters }: { clusters: ClusterRecord[] }) {
 
   return (
     <div>
-      <label className="mb-3 flex items-center gap-2 text-sm">S?p x?p theo <select className="rounded-md border bg-background p-1" value={sort} onChange={(event) => setSort(event.target.value)}><option value="score">Anomaly score</option><option value="recent">M?i nh?t</option><option value="logs">S? log</option></select></label>
+      <label className="mb-3 flex items-center gap-2 text-sm">Sắp xếp theo <select className="rounded-md border bg-background p-1" value={sort} onChange={(event) => setSort(event.target.value)}><option value="score">Anomaly score</option><option value="recent">Mới nhất</option><option value="logs">Số log</option></select></label>
       <div className="cluster-card-grid min-w-0">
       {sorted.map((c) => (
         <ClusterCard key={c.cluster_id} cluster={c} />
