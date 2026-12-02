@@ -1,5 +1,7 @@
 import { expect, test, type Page } from "@playwright/test";
 
+const STORAGE_KEY = "lae-dashboard-cluster-view";
+
 async function mockDashboard(page: Page, count = 14) {
   const now = Date.now();
   const since = (minutes: number) => new Date(now - minutes * 60_000).toISOString();
@@ -34,6 +36,104 @@ async function mockDashboard(page: Page, count = 14) {
   });
   return { requests, clusterCount: clusters.length };
 }
+
+test("switches all views without refetching and opens the same cluster preview", async ({ page }) => {
+  const { requests, clusterCount } = await mockDashboard(page);
+  await page.addInitScript((key) => {
+    if (!localStorage.getItem(key)) localStorage.setItem(key, "radar");
+  }, STORAGE_KEY);
+  await page.goto("/?keep=1&view=table");
+  const section = page.getByRole("region", { name: "Cụm bất thường" });
+  await expect(section.getByRole("tab", { name: "Table" })).toHaveAttribute("aria-selected", "true");
+  await page.getByRole("combobox", { name: "Tự động làm mới" }).click();
+  await page.getByRole("option", { name: "Tự làm mới: Tắt", exact: true }).click();
+  await expect.poll(() => requests.history).toBe(clusterCount);
+  await section.getByRole("navigation", { name: "Lọc theo trạng thái" }).getByRole("button", { name: /^Anomalous/ }).click();
+  await section.getByRole("navigation", { name: "Lọc theo service" }).getByRole("button", { name: /^demo-web/ }).click();
+  const requestSnapshot = { ...requests };
+  const detail = page.getByRole("dialog", { name: "Chi tiết cụm" });
+
+  for (const [name, visibleCount] of [["Table", 14], ["Card", 14], ["Heatmap", 14], ["Radar", 14]] as const) {
+    await section.getByRole("tab", { name }).click();
+    await expect(section.getByRole("button", { name: /^Mở cụm Pattern / })).toHaveCount(visibleCount);
+    const open = section.getByRole("button", { name: /^Mở cụm Pattern 1(?: · demo-web)?$/ });
+    await open.click();
+    await expect(detail.getByText("c1", { exact: true })).toBeVisible();
+    await expect(detail.getByRole("link", { name: "Xem chi tiết đầy đủ" })).toHaveAttribute("href", "/clusters/c1");
+    await page.keyboard.press("Escape");
+    await expect(detail).toBeHidden();
+    await expect(open).toBeFocused();
+  }
+
+  await expect.poll(() => ({ ...requests })).toEqual(requestSnapshot);
+  await page.goBack();
+  await expect(section.getByRole("tab", { name: "Heatmap" })).toHaveAttribute("aria-selected", "true");
+  const heatmap = section.getByRole("table", { name: "Heatmap Service × Pattern" });
+  await heatmap.getByRole("button", { name: "Mở cụm Pattern 1 · demo-web", exact: true }).click();
+  await expect(detail.getByText("c1", { exact: true })).toBeVisible();
+  await detail.getByRole("button", { name: "Đóng chi tiết cụm" }).click();
+  await expect(heatmap.getByRole("button", { name: "Mở cụm Pattern 14 · demo-web" })).toBeVisible();
+  await page.goForward();
+  await expect(section.getByRole("tab", { name: "Radar" })).toHaveAttribute("aria-selected", "true");
+  await section.getByRole("button", { name: "Mở cụm Pattern 14", exact: true }).click();
+  await expect(detail.getByText("c14", { exact: true })).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect.poll(() => ({ ...requests })).toEqual(requestSnapshot);
+  await expect(page).toHaveURL(/\?keep=1&view=radar$/);
+
+  await page.reload();
+  await expect(section.getByRole("tab", { name: "Radar" })).toHaveAttribute("aria-selected", "true");
+  await page.goto("/?keep=2&view=invalid");
+  await expect(page).toHaveURL(/\?keep=2&view=radar$/);
+});
+
+test("keeps mobile views usable in both themes when storage is blocked", async ({ page }) => {
+  await mockDashboard(page, 2);
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.emulateMedia({ colorScheme: "dark" });
+  await page.addInitScript((key) => {
+    const get = Storage.prototype.getItem;
+    const set = Storage.prototype.setItem;
+    Storage.prototype.getItem = function (name) {
+      if (name === key) throw new Error("Storage is blocked");
+      return get.call(this, name);
+    };
+    Storage.prototype.setItem = function (name, value) {
+      if (name === key) throw new Error("Storage is blocked");
+      set.call(this, name, value);
+    };
+  }, STORAGE_KEY);
+  await page.goto("/?view=invalid");
+  await expect(page).toHaveURL("/?view=card");
+  await expect(page.locator("html")).toHaveClass(/\bdark\b/);
+  const section = page.getByRole("region", { name: "Cụm bất thường" });
+  await section.getByRole("tab", { name: "Card" }).focus();
+  await page.keyboard.press("ArrowRight");
+  await expect(section.getByRole("tab", { name: "Table" })).toBeFocused();
+  await page.keyboard.press("Enter");
+  await expect(page).toHaveURL("/?view=table");
+  await expect(section.getByRole("table", { name: "Bảng cụm bất thường" })).toBeVisible();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
+  await page.emulateMedia({ colorScheme: "light" });
+  await expect(page.locator("html")).toHaveClass(/\blight\b/);
+  await section.getByRole("tab", { name: "Radar" }).click();
+  const radar = section.getByRole("group", { name: "Radar phân bố cụm" });
+  await expect(radar).toBeVisible();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
+  await expect(radar.getByRole("button")).toHaveCount(3);
+  const point = radar.getByRole("button", { name: "Xem chấm Pattern 1 · demo-web" });
+  await point.hover();
+  const tooltip = page.getByRole("tooltip");
+  await expect(tooltip).toContainText("Pattern 1");
+  await expect(tooltip).toContainText("Score 3.00 · Số log 2");
+  await point.click();
+  const detail = page.getByRole("dialog", { name: "Chi tiết cụm" });
+  await expect(detail.getByText("c1", { exact: true })).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(point).toBeFocused();
+  await page.keyboard.press("Enter");
+  await expect(detail.getByText("c1", { exact: true })).toBeVisible();
+});
 
 test("sorts the table by score, log count and recency and opens a cluster from any cell", async ({ page }) => {
   await mockDashboard(page, 4);

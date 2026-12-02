@@ -1,4 +1,4 @@
-import { Suspense, useMemo, useRef, useState, type ComponentType } from "react";
+import { lazy, Suspense, useMemo, useRef, useState, type ComponentType } from "react";
 import { useQueries } from "@tanstack/react-query";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
@@ -14,10 +14,15 @@ import { ClusterTableView } from "./cluster-views/ClusterTableView";
 import type { ClusterView, ClusterViewProps } from "./cluster-views/types";
 import { useClusterView } from "./cluster-views/use-cluster-view";
 
+const ClusterRadarView = lazy(() =>
+  import("./cluster-views/ClusterRadarView").then((m) => ({ default: m.ClusterRadarView })),
+);
+
 const views = [
   { value: "card", label: "Card", Component: ClusterCardView },
   { value: "table", label: "Table", Component: ClusterTableView },
   { value: "heatmap", label: "Heatmap", Component: ClusterHeatmapView },
+  { value: "radar", label: "Radar", Component: ClusterRadarView },
 ] satisfies { value: ClusterView; label: string; Component: ComponentType<ClusterViewProps> }[];
 
 export function ClusterViewsSection({ facets, status, service, onStatusChange, onServiceChange, since, isLoading }: {
@@ -32,7 +37,7 @@ export function ClusterViewsSection({ facets, status, service, onStatusChange, o
   const { view, selectView } = useClusterView();
   const [selectedId, setSelectedId] = useState<string>();
   const section = useRef<HTMLElement>(null);
-  const trigger = useRef<HTMLElement | null>(null);
+  const trigger = useRef<HTMLElement | SVGElement | null>(null);
   const filtered = facets?.grid;
   const sorted = useMemo(() => [...(filtered ?? [])].sort((a, b) =>
     b.score - a.score || Date.parse(b.last_seen) - Date.parse(a.last_seen) || a.cluster_id.localeCompare(b.cluster_id),
@@ -54,7 +59,7 @@ export function ClusterViewsSection({ facets, status, service, onStatusChange, o
 
   function openCluster(id: string) {
     const active = document.activeElement;
-    trigger.current = active instanceof HTMLElement
+    trigger.current = (active instanceof HTMLElement || active instanceof SVGElement)
       && active.closest('[role="tabpanel"]') ? active : null;
     setSelectedId(id);
   }

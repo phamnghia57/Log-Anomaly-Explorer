@@ -1,3 +1,4 @@
+import { serviceOf, UNKNOWN_SERVICE } from "../facet-filters";
 import type { DashboardCluster } from "./types";
 
 export function buildHeatmap(clusters: readonly DashboardCluster[]) {
@@ -37,7 +38,62 @@ function compareHeatmapClusters(a: DashboardCluster, b: DashboardCluster) {
     || b.cluster_id.localeCompare(a.cluster_id);
 }
 
+export const RADAR_GEOMETRY = { center: 200, inner: 32, outer: 168 };
+
+export function radarPosition(angle: number, distance: number) {
+  return {
+    x: RADAR_GEOMETRY.center + Math.cos(angle) * distance,
+    y: RADAR_GEOMETRY.center + Math.sin(angle) * distance,
+  };
+}
+
 function timestampOrOldest(value: string): number {
   const time = Date.parse(value);
   return Number.isFinite(time) ? time : -Infinity;
+}
+
+export function buildRadar(clusters: readonly DashboardCluster[]) {
+  let maxScore = 0;
+  let maxLogs = 0;
+  const rows = clusters.map((cluster) => {
+    const logs = cluster.logs_total ?? cluster.log_ids?.length;
+    return {
+      cluster,
+      service: serviceOf(cluster).trim() || UNKNOWN_SERVICE,
+      logCount: typeof logs === "number" && Number.isFinite(logs) && logs >= 0 ? logs : undefined,
+      seenAt: timestampOrOldest(cluster.last_seen),
+    };
+  }).sort((a, b) => b.seenAt - a.seenAt || a.cluster.cluster_id.localeCompare(b.cluster.cluster_id));
+  const clustersByService = new Map<string, typeof rows>();
+  for (const row of rows) {
+    const { cluster, logCount, service } = row;
+    if (!Number.isFinite(cluster.score) || cluster.score < 0) continue;
+    maxScore = Math.max(maxScore, cluster.score);
+    maxLogs = Math.max(maxLogs, logCount ?? 0);
+    const members = clustersByService.get(service);
+    if (members) {
+      members.push(row);
+    } else {
+      clustersByService.set(service, [row]);
+    }
+  }
+
+  const services = [...clustersByService].sort(([a], [b]) => a.localeCompare(b));
+  const sector = (2 * Math.PI) / Math.max(services.length, 1);
+  const groups = services.map(([service], index) => {
+    const start = -Math.PI / 2 + index * sector;
+    return { service, number: index + 1, start, middle: start + sector / 2 };
+  });
+
+  const points = services.flatMap(([, members], groupIndex) => members.map((row, index) => {
+    // Chia đều góc trong từng service để các cụm cùng score không nằm trùng một vị trí.
+    const angle = groups[groupIndex].start + sector * (index + 0.5) / members.length;
+    const fraction = maxScore > 0 ? row.cluster.score / maxScore : 0;
+    const distance = RADAR_GEOMETRY.inner + (RADAR_GEOMETRY.outer - RADAR_GEOMETRY.inner) * fraction;
+    // Lấy căn bậc hai để chênh lệch số log không làm chấm lớn lấn át các chấm khác.
+    const dotRadius = 4 + (maxLogs > 0 ? Math.sqrt((row.logCount ?? 0) / maxLogs) * 6 : 0);
+    return { ...row, ...radarPosition(angle, distance), dotRadius };
+  }));
+
+  return { groups, points, rows, maxScore };
 }
