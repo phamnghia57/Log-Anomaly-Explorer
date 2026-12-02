@@ -53,6 +53,6 @@ test("facet Status va Service dem cheo nhau, khong tu loc chinh no", async ({ pa
   await expect(statusNav.getByRole("button", { name: /^Tất cả/ })).toContainText("3");
 
   // Luoi chi con cum thoa CA HAI facet.
-  await expect(page.locator('a[href="/clusters/w1"]')).toBeVisible();
-  await expect(page.locator('a[href="/clusters/w3"]')).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Mở cụm loi w1", exact: true })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Mở cụm loi w3", exact: true })).toHaveCount(0);
 });

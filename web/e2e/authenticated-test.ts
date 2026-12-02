@@ -10,7 +10,7 @@ export const test = base.extend({
     await page.getByLabel("Tên đăng nhập").fill(username!);
     await page.getByLabel("Mật khẩu").fill(password!);
     await page.getByRole("button", { name: "Đăng nhập", exact: true }).click();
-    await expect(page).toHaveURL("/");
+    await expect(page).toHaveURL("/?view=card");
     await runTest(page);
   },
 });
