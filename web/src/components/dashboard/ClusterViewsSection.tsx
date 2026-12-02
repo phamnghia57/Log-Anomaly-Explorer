@@ -9,11 +9,13 @@ import { StatusFacets } from "./StatusFacets";
 import type { CrossFiltered } from "./facet-filters";
 import { ClusterCardView } from "./cluster-views/ClusterCardView";
 import { ClusterDetailSheet } from "./cluster-views/ClusterDetailSheet";
+import { ClusterTableView } from "./cluster-views/ClusterTableView";
 import type { ClusterView, ClusterViewProps } from "./cluster-views/types";
 import { useClusterView } from "./cluster-views/use-cluster-view";
 
 const views = [
   { value: "card", label: "Card", Component: ClusterCardView },
+  { value: "table", label: "Table", Component: ClusterTableView },
 ] satisfies { value: ClusterView; label: string; Component: ComponentType<ClusterViewProps> }[];
 
 export function ClusterViewsSection({ facets, status, service, onStatusChange, onServiceChange, since, isLoading }: {
