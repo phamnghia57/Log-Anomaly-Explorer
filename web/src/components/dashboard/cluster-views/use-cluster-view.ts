@@ -5,7 +5,7 @@ import type { ClusterView } from "./types";
 const STORAGE_KEY = "lae-dashboard-cluster-view";
 
 function isClusterView(value: string | null): value is ClusterView {
-  return value === "card" || value === "table";
+  return value === "card" || value === "table" || value === "heatmap";
 }
 
 function storedView(): ClusterView {

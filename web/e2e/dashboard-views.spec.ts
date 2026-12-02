@@ -81,3 +81,49 @@ test("sorts the table by score, log count and recency and opens a cluster from a
   await page.keyboard.press("Escape");
   await expect(alerted.getByRole("button", { name: "Mở cụm Pattern 3" })).toBeFocused();
 });
+
+test("renders service-by-pattern cells from the highest-scoring clusters and reports missing data", async ({ page }) => {
+  await mockDashboard(page, 5);
+  const lastSeen = new Date(Date.now() - 60_000).toISOString();
+  let clusters = [
+    { cluster_id: "winner", service: "demo-web", signature: "Timeout", score: 8.5, status: "anomalous", logs_total: 12 },
+    { cluster_id: "lower", service: "demo-web", signature: "Timeout", score: 4, status: "alerted", logs_total: 99 },
+    { cluster_id: "zero", service: "demo-mobile", signature: "Timeout", score: 0, status: "normal", logs_total: 0 },
+    { cluster_id: "alert", service: "demo-mobile", signature: "Runtime", score: 9, status: "alerted", logs_total: 7 },
+    { cluster_id: "legacy", service: "", signature: "Legacy pattern", score: 2, status: "normal", logs_total: 1 },
+  ].map((cluster) => ({ ...cluster, first_seen: lastSeen, last_seen: lastSeen, trace_ids: [] }));
+  await page.route(/\/api\/clusters(?:\?.*)?$/, (route) =>
+    route.fulfill({ json: { total: clusters.length, clusters } }),
+  );
+  await page.goto("/?view=heatmap");
+
+  const heatmap = page.getByRole("table", { name: "Heatmap Service × Pattern" });
+  await expect(heatmap.getByRole("rowheader")).toHaveText(["demo-mobile", "demo-web"]);
+  await expect(heatmap.getByRole("columnheader")).toHaveText(["Service / Pattern", "Runtime", "Timeout"]);
+  const legend = page.getByRole("list", { name: "Chú giải màu Heatmap" });
+  for (const status of ["Normal", "Anomalous", "Alerted", "Không có cụm"]) {
+    await expect(legend.getByText(status, { exact: true })).toBeVisible();
+  }
+  await expect(page.getByRole("status").filter({ hasText: "1 cụm thiếu" })).toBeVisible();
+
+  const winner = heatmap.getByRole("button", { name: "Mở cụm Timeout · demo-web" });
+  await expect(winner).toHaveText("12");
+  await expect(winner).toHaveClass(/bg-amber-100/);
+  await expect(heatmap.getByRole("button", { name: "Mở cụm Runtime · demo-mobile" })).toHaveClass(/bg-red-100/);
+  await expect(heatmap.getByRole("button", { name: "Mở cụm Timeout · demo-mobile" })).toHaveText("0");
+  await expect(heatmap.getByLabel("Không có cụm")).toHaveText("—");
+
+  await winner.hover();
+  const tooltip = page.getByRole("tooltip");
+  await expect(tooltip).toContainText("Timeout");
+  await expect(tooltip).toContainText("Score 8.50");
+  await expect(tooltip).toContainText("Số log 12");
+  await expect(tooltip).toContainText("Gần nhất");
+  await winner.click();
+  await expect(page.getByRole("dialog", { name: "Chi tiết cụm" }).getByText("winner", { exact: true })).toBeVisible();
+
+  clusters = clusters.filter((cluster) => cluster.cluster_id === "legacy");
+  await page.reload();
+  await expect(page.getByRole("status").filter({ hasText: "Không đủ dữ liệu để dựng Heatmap" })).toBeVisible();
+  await expect(heatmap).toHaveCount(0);
+});

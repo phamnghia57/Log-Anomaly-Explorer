@@ -1,6 +1,6 @@
 import type { ClusterHistoryPoint, ClusterRecord } from "@/lib/api";
 
-export type ClusterView = "card" | "table";
+export type ClusterView = "card" | "table" | "heatmap";
 
 export type DashboardCluster = ClusterRecord & {
   history?: readonly ClusterHistoryPoint[];
