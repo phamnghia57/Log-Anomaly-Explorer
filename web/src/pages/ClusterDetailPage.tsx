@@ -5,6 +5,7 @@ import { formatDateTime } from "@/lib/format";
 import { getJaegerTraceUrl } from "@/lib/api";
 import { AppShell } from "@/components/layout/AppShell";
 import { ClusterStatusBadge } from "@/components/StatusBadge";
+import { CopyValue } from "@/components/CopyValue";
 import { LogTable } from "@/components/LogTable";
 import { IncidentActions } from "@/components/incident/IncidentActions";
 import { Card, CardContent } from "@/components/ui/card";
@@ -70,6 +71,8 @@ export function ClusterDetailPage() {
                 <div className="mb-3 flex flex-wrap items-center gap-3">
                   <ClusterStatusBadge status={cluster.status} />
                   <span className="font-mono text-xs text-muted-foreground">{cluster.cluster_id}</span>
+                  <CopyValue value={cluster.cluster_id} label="cluster ID" />
+                  <CopyValue value={window.location.href} label="li?n k?t" />
                 </div>
                 <h2 className="mb-4 break-words font-mono text-lg font-semibold">
                   {cluster.signature || "(không có signature)"}
