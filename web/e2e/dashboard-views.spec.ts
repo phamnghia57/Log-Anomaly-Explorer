@@ -424,6 +424,57 @@ for (const view of ["card", "table"]) {
   });
 }
 
+test("loads Table history when the trend column enters the horizontal viewport", async ({ page }) => {
+  await page.clock.install();
+  await page.setViewportSize({ width: 390, height: 844 });
+  const { clusters, requests, historyRequests, state } = await mockDashboard(page, 29);
+  const heartbeat = page.waitForResponse("**/api/clustering/health");
+  await page.goto("/?view=table");
+  await heartbeat;
+
+  const table = page.getByRole("table", { name: "Bảng cụm bất thường" });
+  const row = table.getByRole("row").filter({
+    has: page.getByRole("button", { name: "Mở cụm Pattern 18", exact: true }),
+  });
+  const status = row.getByRole("cell").first();
+  const trend = row.getByRole("cell").nth(5);
+  const chart = trend.getByRole("img", { name: "Anomaly score history" });
+  await status.evaluate((element) => element.scrollIntoView({ block: "center", inline: "nearest" }));
+  await expect(status).toBeInViewport();
+  await expect(trend).not.toBeInViewport();
+
+  clusters[17].status = "alerted";
+  state.lastProcessedAt = clusters[17].first_seen;
+  await page.clock.fastForward(5_000);
+  await expect(status).toHaveText("Alerted");
+  expect(requests.history).toBe(0);
+
+  await trend.evaluate((element) => element.scrollIntoView({ block: "nearest", inline: "center" }));
+  await expect(trend).toBeInViewport();
+  await expect(chart).toBeVisible();
+  expect(historyRequests.get("c18")).toBe(1);
+  expect(historyRequests.has("c1")).toBe(false);
+  expect(historyRequests.has("c30")).toBe(false);
+
+  const scroller = page.locator('[data-slot="table-container"]').filter({ has: table });
+  await scroller.evaluate((element) => { element.scrollLeft = 0; });
+  await expect(trend).not.toBeInViewport();
+  await expect(chart).toHaveCount(0);
+  const requestsBeforeRefresh = requests.history;
+  clusters[17].status = "anomalous";
+  state.lastProcessedAt = clusters[17].last_seen;
+  await page.clock.fastForward(5_000);
+  await expect(status).toHaveText("Anomalous");
+  expect(requests.history).toBe(requestsBeforeRefresh);
+
+  await status.click();
+  const detail = page.getByRole("dialog", { name: "Chi tiết cụm" });
+  await expect(detail.getByText("c18", { exact: true })).toBeVisible();
+  await expect(detail.getByRole("img", { name: "Anomaly score history" })).toBeVisible();
+  expect(historyRequests.get("c18")).toBe(2);
+  expect(requests.history).toBe(requestsBeforeRefresh + 1);
+});
+
 test("clears a preview and restores focus when refresh removes its cluster from the facet", async ({ page }) => {
   await page.clock.install();
   const { clusters, state } = await mockDashboard(page, 1);
