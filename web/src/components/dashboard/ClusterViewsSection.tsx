@@ -1,9 +1,9 @@
-import { lazy, Suspense, useMemo, useRef, useState, type ComponentType } from "react";
-import { useQueries } from "@tanstack/react-query";
+import { lazy, Suspense, useEffect, useMemo, useRef, useState, type ComponentType } from "react";
+import { useQueries, useQueryClient, type QueryFilters } from "@tanstack/react-query";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
-import type { ClusterStatus } from "@/lib/api";
-import { clusterHistoryOptions } from "@/lib/queries";
+import type { ClusterRecord, ClusterStatus } from "@/lib/api";
+import { CLUSTER_HISTORY_QUERY_KEY, clusterHistoryOptions } from "@/lib/queries";
 import { ServiceFacets } from "./ServiceFacets";
 import { StatusFacets } from "./StatusFacets";
 import type { CrossFiltered } from "./facet-filters";
@@ -13,6 +13,7 @@ import { ClusterHeatmapView } from "./cluster-views/ClusterHeatmapView";
 import { ClusterTableView } from "./cluster-views/ClusterTableView";
 import type { ClusterView, ClusterViewProps } from "./cluster-views/types";
 import { useClusterView } from "./cluster-views/use-cluster-view";
+import { useVisibleHistoryIds } from "./cluster-views/use-visible-history-ids";
 
 const ClusterRadarView = lazy(() =>
   import("./cluster-views/ClusterRadarView").then((m) => ({ default: m.ClusterRadarView })),
@@ -25,48 +26,93 @@ const views = [
   { value: "radar", label: "Radar", Component: ClusterRadarView },
 ] satisfies { value: ClusterView; label: string; Component: ComponentType<ClusterViewProps> }[];
 
-export function ClusterViewsSection({ facets, status, service, onStatusChange, onServiceChange, since, isLoading }: {
+export function ClusterViewsSection({ facets, status, service, onStatusChange, onServiceChange, since, listUpdatedAt, isLoading }: {
   facets?: CrossFiltered;
   status: ClusterStatus | "all";
   service: string;
   onStatusChange: (status: ClusterStatus | "all") => void;
   onServiceChange: (service: string) => void;
   since: string;
+  listUpdatedAt: number;
   isLoading: boolean;
 }) {
   const { view, selectView } = useClusterView();
-  const [selectedId, setSelectedId] = useState<string>();
+  const [selection, setSelection] = useState<ClusterRecord>();
   const section = useRef<HTMLElement>(null);
   const trigger = useRef<HTMLElement | SVGElement | null>(null);
+  const queryClient = useQueryClient();
+  const lastList = useRef<{ since: string; updatedAt: number }>(undefined);
   const filtered = facets?.grid;
   const sorted = useMemo(() => [...(filtered ?? [])].sort((a, b) =>
     b.score - a.score || Date.parse(b.last_seen) - Date.parse(a.last_seen) || a.cluster_id.localeCompare(b.cluster_id),
   ), [filtered]);
 
-  // Giữ truy vấn lịch sử ở ngoài các tab để đổi cách hiển thị không gọi lại API.
+  const selected = selection && (facets ? sorted.find((cluster) => cluster.cluster_id === selection.cluster_id) : selection);
+  if (selected !== selection) setSelection(selected);
+
+  const visibleIds = useVisibleHistoryIds(section, view, sorted, isLoading);
+  const selectedId = selected?.cluster_id;
+  const historyIds = useMemo(() => {
+    const visible = new Set(visibleIds);
+    const ids = new Set(sorted.filter((cluster) => visible.has(cluster.cluster_id)).map((cluster) => cluster.cluster_id));
+    if (selectedId !== undefined) ids.add(selectedId);
+    return [...ids];
+  }, [selectedId, sorted, visibleIds]);
+
   const histories = useQueries({
-    queries: sorted.map((cluster) => clusterHistoryOptions(cluster.cluster_id)),
-    combine: (results) => results.map((result) => result.data?.points),
+    queries: historyIds.map(clusterHistoryOptions),
+    combine: (results) => results.map(({ data, isPending, isFetching, isError, refetch }) => ({
+      data, isPending, isFetching, isError, refetch,
+    })),
   });
+  const historyById = useMemo(() => new Map(historyIds.map((id, index) => [id, histories[index]])), [historyIds, histories]);
+  const windowStart = Date.parse(since);
   const clusters = useMemo(() => {
-    const windowStart = Date.parse(since);
-    return sorted.map((cluster, index) => ({
+    return sorted.map((cluster) => ({
       ...cluster,
-      history: histories[index]?.filter((point) => Date.parse(point.recorded_at) >= windowStart),
+      history: historyById.get(cluster.cluster_id)?.data?.points.filter((point) => Date.parse(point.recorded_at) >= windowStart),
     }));
-  }, [sorted, histories, since]);
-  const selected = clusters.find((cluster) => cluster.cluster_id === selectedId);
+  }, [sorted, historyById, windowStart]);
+  const selectedHistory = selected && historyById.get(selected.cluster_id);
+  const preview = selected && {
+    ...selected, history: selectedHistory?.data?.points.filter((point) => Date.parse(point.recorded_at) >= windowStart),
+  };
+
+  useEffect(() => {
+    if (!listUpdatedAt) return;
+    const previous = lastList.current;
+    lastList.current = { since, updatedAt: listUpdatedAt };
+    if (!previous || (previous.since === since && previous.updatedAt === listUpdatedAt)) return;
+
+    const queryKey = CLUSTER_HISTORY_QUERY_KEY;
+    const currentIds = new Set(historyIds);
+    const activeHistory: QueryFilters = {
+      queryKey,
+      type: "active",
+      predicate: ({ queryKey: [, id] }) => typeof id === "string" && currentIds.has(id),
+    };
+    // A request already in flight can predate the new cluster list.
+    void queryClient.cancelQueries(activeHistory).then(async () => {
+      await queryClient.invalidateQueries({ queryKey, refetchType: "none" });
+      await queryClient.refetchQueries(activeHistory, { cancelRefetch: false });
+    });
+  }, [historyIds, listUpdatedAt, queryClient, since]);
 
   function openCluster(id: string) {
+    const cluster = sorted.find((item) => item.cluster_id === id);
+    if (!cluster) return;
     const active = document.activeElement;
     trigger.current = (active instanceof HTMLElement || active instanceof SVGElement)
       && active.closest('[role="tabpanel"]') ? active : null;
-    setSelectedId(id);
+    setSelection(cluster);
   }
 
   function restoreFocus() {
     const activeTab = section.current?.querySelector<HTMLElement>('[role="tab"][aria-selected="true"]');
-    (trigger.current?.isConnected ? trigger.current : activeTab)?.focus();
+    const opener = trigger.current;
+    const activePanel = opener?.closest('[role="tabpanel"][data-state="active"]');
+    (activePanel && section.current?.contains(activePanel) ? opener : activeTab)?.focus();
+    trigger.current = null;
   }
 
   return (
@@ -105,7 +151,8 @@ export function ClusterViewsSection({ facets, status, service, onStatusChange, o
           </div>
         </div>
       </Tabs>
-      <ClusterDetailSheet cluster={selected} onClose={() => setSelectedId(undefined)} onRestoreFocus={restoreFocus} />
+      <ClusterDetailSheet cluster={preview} historyQuery={selectedHistory}
+        onClose={() => setSelection(undefined)} onRestoreFocus={restoreFocus} />
     </section>
   );
 }

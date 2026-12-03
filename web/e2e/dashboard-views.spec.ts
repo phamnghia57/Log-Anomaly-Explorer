@@ -20,6 +20,8 @@ async function mockDashboard(page: Page, count = 14) {
   const requests = { list: 0, history: 0 };
   const state = { lastProcessedAt: null as string | null, failList: false };
   const histories = new Map<string, ClusterHistoryPoint[]>();
+  const historyRequests = new Map<string, number>();
+  const historyFailures = new Set<string>();
   await page.route("**/api/auth/refresh", (route) => route.fulfill({ json: {
     token: "dashboard-test", session_id: "dashboard-session", expires_at: new Date(now + 3_600_000).toISOString(),
   } }));
@@ -35,12 +37,14 @@ async function mockDashboard(page: Page, count = 14) {
     }
     requests.history++;
     const id = path.split("/")[3];
+    historyRequests.set(id, (historyRequests.get(id) ?? 0) + 1);
+    if (historyFailures.has(id)) return route.fulfill({ status: 503, body: "Test history failure" });
     const points = histories.get(id) ?? (id === `c${count}` ? [] : [0, 7].map((score, i) => ({
       cluster_id: id, score, status: "anomalous", recorded_at: since(i ? 1 : 3),
     })));
     return route.fulfill({ json: { cluster_id: id, points } });
   });
-  return { requests, clusterCount: clusters.length, clusters, histories, state };
+  return { requests, clusters, histories, historyRequests, historyFailures, state };
 }
 
 async function turnOffAutoRefresh(page: Page) {
@@ -48,8 +52,9 @@ async function turnOffAutoRefresh(page: Page) {
   await page.getByRole("option", { name: "Tự làm mới: Tắt", exact: true }).click();
 }
 
-test("switches all views without refetching and opens the same cluster preview", async ({ page }) => {
-  const { requests, clusterCount } = await mockDashboard(page);
+test("switches all views and reuses the same cluster preview history", async ({ page }) => {
+  await page.clock.setFixedTime(new Date());
+  const { requests, historyRequests } = await mockDashboard(page);
   await page.addInitScript((key) => {
     if (!localStorage.getItem(key)) localStorage.setItem(key, "radar");
   }, STORAGE_KEY);
@@ -57,10 +62,9 @@ test("switches all views without refetching and opens the same cluster preview",
   const section = page.getByRole("region", { name: "Cụm bất thường" });
   await expect(section.getByRole("tab", { name: "Table" })).toHaveAttribute("aria-selected", "true");
   await turnOffAutoRefresh(page);
-  await expect.poll(() => requests.history).toBe(clusterCount);
   await section.getByRole("navigation", { name: "Lọc theo trạng thái" }).getByRole("button", { name: /^Anomalous/ }).click();
   await section.getByRole("navigation", { name: "Lọc theo service" }).getByRole("button", { name: /^demo-web/ }).click();
-  const requestSnapshot = { ...requests };
+  const listRequests = requests.list;
   const detail = page.getByRole("dialog", { name: "Chi tiết cụm" });
 
   for (const [name, visibleCount] of [["Table", 14], ["Card", 14], ["Heatmap", 14], ["Radar", 14]] as const) {
@@ -69,13 +73,14 @@ test("switches all views without refetching and opens the same cluster preview",
     const open = section.getByRole("button", { name: /^Mở cụm Pattern 1(?: · demo-web)?$/ });
     await open.click();
     await expect(detail.getByText("c1", { exact: true })).toBeVisible();
+    await expect(detail.getByRole("img", { name: "Anomaly score history" })).toBeVisible();
     await expect(detail.getByRole("link", { name: "Xem chi tiết đầy đủ" })).toHaveAttribute("href", "/clusters/c1");
     await page.keyboard.press("Escape");
     await expect(detail).toBeHidden();
     await expect(open).toBeFocused();
   }
 
-  await expect.poll(() => ({ ...requests })).toEqual(requestSnapshot);
+  expect(historyRequests.get("c1")).toBe(1);
   await page.goBack();
   await expect(section.getByRole("tab", { name: "Heatmap" })).toHaveAttribute("aria-selected", "true");
   const heatmap = section.getByRole("table", { name: "Heatmap Service × Pattern" });
@@ -88,7 +93,8 @@ test("switches all views without refetching and opens the same cluster preview",
   await section.getByRole("button", { name: "Mở cụm Pattern 14", exact: true }).click();
   await expect(detail.getByText("c14", { exact: true })).toBeVisible();
   await page.keyboard.press("Escape");
-  await expect.poll(() => ({ ...requests })).toEqual(requestSnapshot);
+  expect(requests.list).toBe(listRequests);
+  expect(historyRequests.get("c1")).toBe(1);
   await expect(page).toHaveURL(/\?keep=1&view=radar$/);
 
   await page.reload();
@@ -187,26 +193,26 @@ for (const refresh of ["manual", "timer", "heartbeat"] as const) {
   test(`refreshes the preview history after a ${refresh} list update`, async ({ page }) => {
     await page.clock.install();
     const heartbeat = page.waitForResponse("**/api/clustering/health");
-    const { clusterCount, clusters, histories, requests, state } = await mockDashboard(page, 1);
-    await page.goto("/?view=card");
+    const { clusters, histories, requests, historyRequests, state } = await mockDashboard(page, 1);
+    await page.goto("/?view=radar");
     await heartbeat;
     if (refresh === "manual") await turnOffAutoRefresh(page);
 
-    await expect.poll(() => requests.history).toBe(clusterCount);
-    const serviceFilter = page.getByRole("navigation", { name: "Lọc theo service" });
-    if (refresh === "manual") await serviceFilter.getByRole("button", { name: /^demo-web/ }).click();
     const open = page.getByRole("button", { name: "Mở cụm Pattern 1", exact: true });
     const detail = page.getByRole("dialog", { name: "Chi tiết cụm" });
     await open.click();
-    await expect(detail.getByText("Chưa có dữ liệu xu hướng.")).toBeVisible();
+    await expect(detail.getByText("Chưa có dữ liệu xu hướng trong khoảng thời gian này.")).toBeVisible();
 
     const score = refresh === "timer" ? clusters[0].score : 42;
     clusters[0].score = score;
     histories.set("c1", [{ cluster_id: "c1", score, status: "anomalous", recorded_at: clusters[0].last_seen }]);
-    const before = { ...requests };
+    const listRequests = requests.list;
     if (refresh === "manual") {
-      await page.keyboard.press("Escape");
-      await page.getByRole("button", { name: "Làm mới ngay" }).click();
+      await detail.getByRole("button", { name: "Đóng chi tiết cụm" }).click();
+      const refreshNow = page.getByRole("button", { name: "Làm mới ngay" });
+      await refreshNow.click();
+      await expect.poll(() => requests.list).toBe(listRequests + 1);
+      await expect(refreshNow).toBeEnabled();
       await open.click();
     } else {
       if (refresh === "heartbeat") state.lastProcessedAt = new Date().toISOString();
@@ -215,18 +221,15 @@ for (const refresh of ["manual", "timer", "heartbeat"] as const) {
 
     await expect(detail.getByText(score.toFixed(2), { exact: true })).toBeVisible();
     await expect(detail.getByRole("img", { name: "Anomaly score history" })).toBeVisible();
-    expect(requests.list).toBe(before.list + 1);
-    if (refresh === "manual") {
-      expect(requests.history).toBe(before.history + 1);
-      await page.keyboard.press("Escape");
-      await serviceFilter.getByRole("button", { name: /^Tất cả/ }).click();
-    }
-    await expect.poll(() => requests.history).toBe(before.history + clusterCount);
+    expect(requests.list).toBe(listRequests + 1);
+    expect([...historyRequests]).toEqual([["c1", 2]]);
   });
 }
 
 test("restarts a history request that predates the refreshed list", async ({ page }) => {
-  const { clusters } = await mockDashboard(page, 1);
+  await page.clock.install();
+  const { clusters, state } = await mockDashboard(page, 1);
+  const heartbeat = page.waitForResponse("**/api/clustering/health");
   const stale = Promise.withResolvers<void>();
   const staleFinished = Promise.withResolvers<void>();
   let historyRequests = 0;
@@ -243,12 +246,13 @@ test("restarts a history request that predates the refreshed list", async ({ pag
   });
 
   try {
-    await page.goto("/?view=card");
-    await turnOffAutoRefresh(page);
+    await page.goto("/?view=radar");
+    await heartbeat;
+    await page.getByRole("button", { name: "Mở cụm Pattern 1", exact: true }).click();
     await expect.poll(() => historyRequests).toBe(1);
     clusters[0].score = 42;
-    await page.getByRole("button", { name: "Làm mới ngay" }).click();
-    await page.getByRole("button", { name: "Mở cụm Pattern 1", exact: true }).click();
+    state.lastProcessedAt = new Date().toISOString();
+    await page.clock.fastForward(5_000);
     const detail = page.getByRole("dialog", { name: "Chi tiết cụm" });
     await expect(detail.getByText("42.00", { exact: true })).toBeVisible();
     await expect(detail.getByRole("img", { name: "Anomaly score history" })).toBeVisible();
@@ -262,16 +266,243 @@ test("restarts a history request that predates the refreshed list", async ({ pag
 });
 
 test("does not reload history when the cluster list refresh fails", async ({ page }) => {
-  const { clusterCount, requests, state } = await mockDashboard(page, 1);
-  await page.goto("/?view=card");
-  await turnOffAutoRefresh(page);
-  await expect.poll(() => requests.history).toBe(clusterCount);
+  await page.clock.install();
+  const { historyRequests, state } = await mockDashboard(page, 2);
+  const heartbeat = page.waitForResponse("**/api/clustering/health");
+  await page.goto("/?view=radar");
+  await heartbeat;
+  await page.getByRole("button", { name: "Mở cụm Pattern 1", exact: true }).click();
+  const detail = page.getByRole("dialog", { name: "Chi tiết cụm" });
+  await expect(detail.getByRole("img", { name: "Anomaly score history" })).toBeVisible();
   state.failList = true;
-  const refresh = page.getByRole("button", { name: "Làm mới ngay" });
-  await refresh.click();
+  state.lastProcessedAt = new Date().toISOString();
+  await page.clock.fastForward(5_000);
   await expect(page.getByText("Test list failure", { exact: true })).toBeVisible();
+  await expect(detail.getByRole("img", { name: "Anomaly score history" })).toBeVisible();
+  expect([...historyRequests]).toEqual([["c1", 1]]);
+});
+
+test("keeps idle Heatmap and Radar free of history requests with 100 clusters", async ({ page }) => {
+  await page.clock.install();
+  const { requests, historyRequests, clusters } = await mockDashboard(page, 99);
+  for (const cluster of clusters) cluster.signature = "Shared pattern";
+  await page.goto("/?view=heatmap");
+  await expect(page.getByRole("table", { name: "Heatmap Service × Pattern" })).toBeVisible();
+  const refresh = page.getByRole("button", { name: "Làm mới ngay" });
   await expect(refresh).toBeEnabled();
-  expect(requests.history).toBe(clusterCount);
+  const initial = requests.list;
+
+  await page.clock.fastForward(30_000);
+  await expect.poll(() => requests.list).toBeGreaterThan(initial);
+  await expect(refresh).toBeEnabled();
+  expect(requests.history).toBe(0);
+
+  await page.getByRole("tab", { name: "Radar" }).click();
+  await expect(page.getByRole("group", { name: "Radar phân bố cụm" })).toBeVisible();
+  const heatmapRequests = requests.list;
+  await page.clock.fastForward(30_000);
+  await expect.poll(() => requests.list).toBeGreaterThan(heatmapRequests);
+  await expect(refresh).toBeEnabled();
+  expect(requests.history).toBe(0);
+
+  await page.getByRole("button", { name: "Xem chấm Shared pattern · demo-mobile", exact: true }).press("Enter");
+  const detail = page.getByRole("dialog", { name: "Chi tiết cụm" });
+  await expect(detail.getByRole("img", { name: "Anomaly score history" })).toBeVisible();
+  expect([...historyRequests]).toEqual([["c100", 1]]);
+});
+
+for (const view of ["card", "table"]) {
+  test(`loads and refreshes only in-view ${view} sparklines`, async ({ page }) => {
+    await page.clock.install();
+    await page.setViewportSize({ width: 1280, height: 800 });
+    const { requests, historyRequests, state } = await mockDashboard(page, 99);
+    const heartbeat = page.waitForResponse("**/api/clustering/health");
+    await page.goto(`/?view=${view}`);
+    await heartbeat;
+
+    const first = page.getByRole("button", { name: "Mở cụm Pattern 1", exact: true });
+    const last = page.getByRole("button", { name: "Mở cụm Pattern 100", exact: true });
+    await first.scrollIntoViewIfNeeded();
+    await expect.poll(() => historyRequests.get("c1")).toBe(1);
+    expect(historyRequests.has("c50")).toBe(false);
+    expect(historyRequests.has("c100")).toBe(false);
+
+    if (view === "table") {
+      const scoreColumn = page.getByRole("columnheader", { name: "Score", exact: true });
+      await scoreColumn.getByRole("button").click();
+      await expect(scoreColumn).toHaveAttribute("aria-sort", "ascending");
+      await expect(page.getByRole("row").nth(1)).toContainText("Pattern 100");
+    }
+    await last.evaluate((element) => element.scrollIntoView({ block: "center", inline: "nearest" }));
+    await expect.poll(() => historyRequests.get("c100")).toBe(1);
+    await expect(last).toBeInViewport();
+    const listRequests = requests.list;
+    state.lastProcessedAt = new Date().toISOString();
+    await page.clock.fastForward(5_000);
+    await expect.poll(() => requests.list, { message: "Heartbeat refreshes the list" }).toBeGreaterThan(listRequests);
+    await expect(last).toBeInViewport();
+    await expect.poll(() => historyRequests.get("c100")).toBe(2);
+    expect(historyRequests.get("c1")).toBe(1);
+    expect(historyRequests.has("c50")).toBe(false);
+  });
+}
+
+test("clears a preview and restores focus when refresh removes its cluster from the facet", async ({ page }) => {
+  await page.clock.install();
+  const { clusters, state } = await mockDashboard(page, 1);
+  const heartbeat = page.waitForResponse("**/api/clustering/health");
+  await page.goto("/?view=radar");
+  await heartbeat;
+  const statuses = page.getByRole("navigation", { name: "Lọc theo trạng thái" });
+  await statuses.getByRole("button", { name: /^Anomalous/ }).click();
+  const open = page.getByRole("button", { name: "Mở cụm Pattern 1", exact: true });
+  await open.click();
+  const detail = page.getByRole("dialog", { name: "Chi tiết cụm" });
+  await expect(detail).toBeVisible();
+
+  clusters[0].status = "alerted";
+  state.lastProcessedAt = new Date().toISOString();
+  await page.clock.fastForward(5_000);
+  await expect(detail).toBeHidden();
+  await expect(page.getByRole("tab", { name: "Radar" })).toBeFocused();
+  await statuses.getByRole("button", { name: /^Tất cả/ }).click();
+  await expect(open).toBeVisible();
+  await expect(detail).toBeHidden();
+});
+
+test("shows separate loading, failure and empty states and retries only the selected history", async ({ page }) => {
+  const { historyFailures, historyRequests } = await mockDashboard(page, 1);
+  historyFailures.add("c1");
+  const delayed = Promise.withResolvers<void>();
+  await page.route("**/api/clusters/c1/history", async (route) => {
+    await delayed.promise;
+    await route.fallback();
+  });
+  const detail = page.getByRole("dialog", { name: "Chi tiết cụm" });
+  const empty = detail.getByText("Chưa có dữ liệu xu hướng trong khoảng thời gian này.");
+  try {
+    await page.goto("/?view=radar");
+    await turnOffAutoRefresh(page);
+    await page.getByRole("button", { name: "Mở cụm Pattern 1", exact: true }).click();
+    await expect(detail.getByRole("status")).toHaveText("Đang tải lịch sử…");
+    await expect(empty).toBeHidden();
+  } finally {
+    delayed.resolve();
+  }
+
+  await expect(detail.getByRole("alert")).toHaveText("Không tải được lịch sử.");
+  await expect(empty).toBeHidden();
+  const failedRequests = historyRequests.get("c1")!;
+  historyFailures.delete("c1");
+  await detail.getByRole("button", { name: "Thử lại" }).click();
+  await expect(empty).toBeVisible();
+  await expect(detail.getByRole("alert")).toBeHidden();
+  expect([...historyRequests]).toEqual([["c1", failedRequests + 1]]);
+});
+
+test("keeps the last chart visible if a background history refresh fails", async ({ page }) => {
+  await page.clock.install();
+  const { historyFailures, state } = await mockDashboard(page, 2);
+  const heartbeat = page.waitForResponse("**/api/clustering/health");
+  await page.goto("/?view=radar");
+  await heartbeat;
+  await page.getByRole("button", { name: "Mở cụm Pattern 1", exact: true }).click();
+  const detail = page.getByRole("dialog", { name: "Chi tiết cụm" });
+  const chart = detail.getByRole("img", { name: "Anomaly score history" });
+  await expect(chart).toBeVisible();
+
+  historyFailures.add("c1");
+  state.lastProcessedAt = new Date().toISOString();
+  await page.clock.fastForward(5_000);
+  await expect(detail.getByRole("alert")).toContainText("Không cập nhật được lịch sử.");
+  await expect(chart).toBeVisible();
+  historyFailures.delete("c1");
+  await detail.getByRole("button", { name: "Thử lại" }).click();
+  await expect(detail.getByRole("alert")).toBeHidden();
+  await expect(chart).toBeVisible();
+});
+
+test("loads fresh history when the time range changes with a warm cache", async ({ page }) => {
+  const now = new Date();
+  await page.clock.setFixedTime(now);
+  const { clusters, histories, historyRequests } = await mockDashboard(page, 1);
+  const original = { cluster_id: "c1", score: 7, status: "anomalous" as const,
+    recorded_at: new Date(now.getTime() - 3_600_000).toISOString() };
+  histories.set("c1", [original]);
+  await page.goto("/?view=radar");
+  await turnOffAutoRefresh(page);
+  const open = page.getByRole("button", { name: "Mở cụm Pattern 1", exact: true });
+  const detail = page.getByRole("dialog", { name: "Chi tiết cụm" });
+  await open.click();
+  await expect(detail.getByRole("img", { name: "Anomaly score history" })).toBeVisible();
+  await detail.getByRole("button", { name: "Đóng chi tiết cụm" }).click();
+
+  histories.set("c1", [original, { ...original, recorded_at: clusters[0].last_seen }]);
+  await page.getByRole("combobox", { name: "Khoảng thời gian" }).click();
+  const shorterRange = new Date(now.getTime() - 15 * 60_000).toISOString();
+  const freshList = page.waitForResponse((response) => {
+    const url = new URL(response.url());
+    return url.pathname === "/api/clusters" && url.searchParams.get("since") === shorterRange;
+  });
+  await page.getByRole("option", { name: "15 phút qua", exact: true }).click();
+  await freshList;
+  await expect(page.getByRole("button", { name: "Làm mới ngay" })).toBeEnabled();
+  await open.click();
+  await expect(detail.getByRole("img", { name: "Anomaly score history" })).toBeVisible();
+  expect([...historyRequests]).toEqual([["c1", 2]]);
+});
+
+test("ignores a late history response after switching to another cluster", async ({ page }) => {
+  const { clusters } = await mockDashboard(page, 2);
+  const delayed = Promise.withResolvers<void>();
+  const started = Promise.withResolvers<void>();
+  const sent = Promise.withResolvers<void>();
+  await page.route("**/api/clusters/c1/history", async (route) => {
+    started.resolve();
+    await delayed.promise;
+    await route.fulfill({ json: { cluster_id: "c1", points: [{ cluster_id: "c1", status: "anomalous",
+      score: 42, recorded_at: clusters[0].last_seen }] } }).catch(() => {});
+    sent.resolve();
+  });
+  const detail = page.getByRole("dialog", { name: "Chi tiết cụm" });
+  const empty = detail.getByText("Chưa có dữ liệu xu hướng trong khoảng thời gian này.");
+  try {
+    await page.goto("/?view=radar");
+    await turnOffAutoRefresh(page);
+    await page.getByRole("button", { name: "Mở cụm Pattern 1", exact: true }).click();
+    await started.promise;
+    await detail.getByRole("button", { name: "Đóng chi tiết cụm" }).click();
+    await page.getByRole("button", { name: "Mở cụm Pattern 2", exact: true }).click();
+    await expect(empty).toBeVisible();
+    delayed.resolve();
+    await sent.promise;
+    await expect(detail.getByText("c2", { exact: true })).toBeVisible();
+    await expect(empty).toBeVisible();
+    await expect(detail.getByRole("img", { name: "Anomaly score history" })).toBeHidden();
+  } finally {
+    delayed.resolve();
+  }
+});
+
+test("keeps Heatmap rows reachable when an update removes the last page", async ({ page }) => {
+  const { clusters, requests } = await mockDashboard(page, 12);
+  for (const [index, cluster] of clusters.entries()) {
+    cluster.service = `service-${String(index + 1).padStart(2, "0")}`;
+    cluster.signature = "Shared pattern";
+  }
+  await page.goto("/?view=heatmap");
+  await turnOffAutoRefresh(page);
+  const table = page.getByRole("table", { name: "Heatmap Service × Pattern" });
+  const pagination = page.getByRole("navigation", { name: "Phân trang cụm" });
+  await pagination.getByRole("button", { name: "Trang sau" }).click();
+  await expect(table.getByRole("rowheader")).toHaveText(["service-13"]);
+
+  clusters.pop();
+  await page.getByRole("button", { name: "Làm mới ngay" }).click();
+  await expect(table.getByRole("rowheader")).toHaveCount(12);
+  await expect(table.getByRole("rowheader").first()).toHaveText("service-01");
+  await expect(pagination).toBeHidden();
+  expect(requests.history).toBe(0);
 });
 
 test("sorts the table by score, log count and recency and opens a cluster from any cell", async ({ page }) => {

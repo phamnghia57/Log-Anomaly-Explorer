@@ -72,7 +72,8 @@ export function ClusterTableView({ clusters, onSelect }: ClusterViewProps) {
             const pattern = cluster.signature || cluster.cluster_id;
             const accent = cluster.status === "normal" ? "border-l-transparent" : CLUSTER_STATUS_ACCENT[cluster.status];
             return (
-              <TableRow key={cluster.cluster_id} className="cursor-pointer focus-within:bg-muted/50" onClick={(event) => {
+              <TableRow key={cluster.cluster_id} data-cluster-history-id={cluster.cluster_id}
+                className="cursor-pointer focus-within:bg-muted/50" onClick={(event) => {
                 event.currentTarget.querySelector("button")?.focus({ preventScroll: true });
                 onSelect(cluster.cluster_id);
               }}>
@@ -88,7 +89,7 @@ export function ClusterTableView({ clusters, onSelect }: ClusterViewProps) {
                 <TableCell className="text-right tabular-nums">{clusterLogCount(cluster).toLocaleString("vi-VN")}</TableCell>
                 <TableCell><div className="flex justify-end"><ClusterScoreBar score={cluster.score} /></div></TableCell>
                 <TableCell>
-                  <div className="w-24">
+                  <div className="grid h-10 w-24 content-center">
                     {cluster.history?.length ? (
                       <Suspense fallback={<span className="text-muted-foreground">—</span>}>
                         <Sparkline points={cluster.history} />

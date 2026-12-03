@@ -1,4 +1,5 @@
 import { lazy, Suspense } from "react";
+import type { UseQueryResult } from "@tanstack/react-query";
 import { Link } from "react-router-dom";
 import { X } from "lucide-react";
 import { ClusterStatusBadge } from "@/components/StatusBadge";
@@ -11,8 +12,9 @@ import { clusterLogCount, type DashboardCluster } from "./types";
 
 const HistoryChart = lazy(() => import("@/components/ClusterHistoryChart").then((m) => ({ default: m.ClusterHistoryChart })));
 
-export function ClusterDetailSheet({ cluster, onClose, onRestoreFocus }: {
+export function ClusterDetailSheet({ cluster, historyQuery, onClose, onRestoreFocus }: {
   cluster: DashboardCluster | undefined;
+  historyQuery?: Pick<UseQueryResult, "isPending" | "isFetching" | "isError" | "refetch">;
   onClose: () => void;
   onRestoreFocus: () => void;
 }) {
@@ -49,11 +51,22 @@ export function ClusterDetailSheet({ cluster, onClose, onRestoreFocus }: {
             </dl>
             <div className="min-w-0">
               <h3 className="mb-2 font-medium">Xu hướng anomaly score</h3>
+              {historyQuery?.isError && (
+                <div className="mb-2 flex flex-wrap items-center gap-2">
+                  <p role="alert" className="text-sm text-destructive">
+                    {cluster.history?.length ? "Không cập nhật được lịch sử. Đang hiển thị dữ liệu đã tải." : "Không tải được lịch sử."}
+                  </p>
+                  <Button type="button" variant="outline" size="sm" disabled={historyQuery.isFetching}
+                    onClick={() => void historyQuery.refetch()}>Thử lại</Button>
+                </div>
+              )}
               {cluster.history?.length ? (
                 <Suspense fallback={<Skeleton className="h-40" />}>
                   <HistoryChart points={cluster.history} />
                 </Suspense>
-              ) : <p className="text-sm text-muted-foreground">Chưa có dữ liệu xu hướng.</p>}
+              ) : !historyQuery?.isError && (!historyQuery || historyQuery.isPending || historyQuery.isFetching ? (
+                <p role="status" className="text-sm text-muted-foreground">Đang tải lịch sử…</p>
+              ) : <p className="text-sm text-muted-foreground">Chưa có dữ liệu xu hướng trong khoảng thời gian này.</p>)}
             </div>
             <Button asChild className="self-start">
               <Link to={`/clusters/${encodeURIComponent(cluster.cluster_id)}`}>Xem chi tiết đầy đủ</Link>

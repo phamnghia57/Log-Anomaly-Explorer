@@ -12,7 +12,7 @@ const ClusterCardSparkline = lazy(() =>
 
 export function ClusterCard({ cluster: c, onSelect }: { cluster: DashboardCluster; onSelect: (id: string) => void }) {
   return (
-    <div className="group relative min-w-0">
+    <div className="group relative min-w-0" data-cluster-history-id={c.cluster_id}>
       <button
         type="button"
         onClick={() => onSelect(c.cluster_id)}
@@ -52,16 +52,18 @@ export function ClusterCard({ cluster: c, onSelect }: { cluster: DashboardCluste
 
           <ClusterScoreBar score={c.score} />
 
-          {c.history && c.history.length > 0 && (
-            <Suspense fallback={null}>
-              <div className="flex min-w-0 items-center justify-between gap-3 border-t border-border/50 pt-1">
-                <p className="text-[10px] font-medium text-muted-foreground">Xu hướng score</p>
-                <div className="w-[45%] min-w-20 max-w-40">
-                  <ClusterCardSparkline points={c.history} />
+          <div className="h-[45px]">
+            {c.history && c.history.length > 0 && (
+              <Suspense fallback={null}>
+                <div className="flex min-w-0 items-center justify-between gap-3 border-t border-border/50 pt-1">
+                  <p className="text-[10px] font-medium text-muted-foreground">Xu hướng score</p>
+                  <div className="w-[45%] min-w-20 max-w-40">
+                    <ClusterCardSparkline points={c.history} />
+                  </div>
                 </div>
-              </div>
-            </Suspense>
-          )}
+              </Suspense>
+            )}
+          </div>
 
           <p className="text-xs text-muted-foreground">Gần nhất: {formatRelative(c.last_seen)}</p>
         </CardContent>

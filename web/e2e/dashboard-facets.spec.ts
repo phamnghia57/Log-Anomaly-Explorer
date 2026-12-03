@@ -21,6 +21,7 @@ test("facet Status va Service dem cheo nhau, khong tu loc chinh no", async ({ pa
       token: "local-browser-test", session_id: "test-session", expires_at: new Date(Date.now() + 3_600_000).toISOString(),
     },
   }));
+  await page.route("**/api/clustering/health", (route) => route.fulfill({ json: { last_processed_at: null } }));
   await page.route(/\/clusters(?:[/?].*)?$/, async (route) => {
     const path = new URL(route.request().url()).pathname;
     const json = path.endsWith("/history")
