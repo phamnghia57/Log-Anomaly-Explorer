@@ -1,0 +1,10 @@
+﻿[
+  {"id":"dynamic-id", "service":"web", "left":"User 123 not found", "right":"User 456 not found", "same":true},
+  {"id":"dynamic-ip", "service":"web", "left":"Connection to 192.168.1.1 failed", "right":"Connection to 10.0.0.2 failed", "same":true},
+  {"id":"dynamic-uuid", "service":"api", "left":"Order 550e8400-e29b-41d4-a716-446655440000 failed", "right":"Order 123e4567-e89b-12d3-a456-426614174000 failed", "same":true},
+  {"id":"different-fault", "service":"web", "left":"Database connection failed", "right":"Payment request timed out", "same":false},
+  {"id":"different-exception", "service":"api", "left":"ValueError processing request", "right":"TypeError processing request", "same":false},
+  {"id":"http-status", "service":"web", "left":"HTTP status 404", "right":"HTTP status 500", "same":false},
+  {"id":"paraphrase", "service":"api", "left":"Connection to database timed out", "right":"Database connection timed out", "same":true},
+  {"id":"different-service", "service":"web", "right_service":"api", "left":"Request timed out", "right":"Request timed out", "same":false}
+]
