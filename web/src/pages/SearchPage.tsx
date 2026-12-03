@@ -47,7 +47,7 @@ export function SearchPage() {
               tren URL doi (vd. bam trace trong ket qua search ngay tren trang nay) -
               react-hook-form chi ap dung defaultValues luc mount, khong tu dong
               cap nhat khi props doi neu khong co key. */}
-          <SavedSearch params={params} onLoad={(values) => { setParams(values); setHasSearched(true); setUrlParams(values.trace_id ? { trace_id: values.trace_id } : {}); }} />
+          <SavedSearch params={params} onLoad={runSearch} />
           <SearchForm key={JSON.stringify(params)} defaultValues={{ ...params, trace_id: traceIdFromUrl ?? params.trace_id }} onSubmit={runSearch} />
         </div>
 
