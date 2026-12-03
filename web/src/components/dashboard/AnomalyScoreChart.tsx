@@ -5,25 +5,22 @@ import { CanvasRenderer } from "echarts/renderers";
 import ReactEChartsCore from "echarts-for-react/esm/core";
 import { useMemo } from "react";
 import { useNavigate } from "react-router-dom";
+import { useTheme } from "next-themes";
 import type { ClusterRecord } from "@/lib/api";
-import { chartAxis, chartColors, chartTooltip } from "@/lib/chart-theme";
+import { getChartTheme } from "@/lib/chart-theme";
 
 // Import modular (khong phai toan bo "echarts") - chi lay bar chart + grid/
 // tooltip component can dung, giam dang ke bundle size so voi import mac
 // dinh cua echarts-for-react (xem canh bao chunk size luc build).
 echarts.use([BarChart, GridComponent, TooltipComponent, CanvasRenderer]);
 
-const STATUS_COLOR: Record<ClusterRecord["status"], string> = {
-  normal: chartColors.normal,
-  anomalous: chartColors.anomalous,
-  alerted: chartColors.alerted,
-};
-
 // Bieu do cot ngang: diem anomaly score cua tung cum, mau theo status - giup
 // nhan dien nhanh cum nao dang bat thuong nhat trong toan he thong (ECharts,
 // theo yeu cau truc quan hoa log/anomaly).
 export function AnomalyScoreChart({ clusters }: { clusters: ClusterRecord[] }) {
   const navigate = useNavigate();
+  const { resolvedTheme } = useTheme();
+  const { axis, colors, tooltip } = getChartTheme(resolvedTheme);
 
   const sorted = useMemo(
     () => [...clusters].sort((a, b) => b.score - a.score).slice(0, 10),
@@ -35,18 +32,18 @@ export function AnomalyScoreChart({ clusters }: { clusters: ClusterRecord[] }) {
   const option = {
     grid: { left: 8, right: 24, top: 8, bottom: 8, containLabel: true },
     tooltip: {
-      ...chartTooltip,
+      ...tooltip,
       trigger: "item",
       formatter: (p: { data: { signature: string; status: string } ; value: number }) =>
         `<div style="max-width:260px;white-space:normal">${p.data.signature}</div>score: <b>${p.value}</b> · ${p.data.status}`,
     },
-    xAxis: { ...chartAxis, type: "value" },
+    xAxis: { ...axis, type: "value" },
     yAxis: {
-      ...chartAxis,
+      ...axis,
       type: "category",
       data: sorted.map((c) => c.cluster_id),
       axisLabel: {
-        ...chartAxis.axisLabel,
+        ...axis.axisLabel,
         formatter: (id: string) => {
           const c = sorted.find((x) => x.cluster_id === id);
           const sig = c?.signature || id;
@@ -64,7 +61,7 @@ export function AnomalyScoreChart({ clusters }: { clusters: ClusterRecord[] }) {
           signature: c.signature || c.cluster_id,
           status: c.status,
           clusterId: c.cluster_id,
-          itemStyle: { color: STATUS_COLOR[c.status], borderRadius: [0, 4, 4, 0] },
+          itemStyle: { color: colors[c.status], borderRadius: [0, 4, 4, 0] },
         })),
         barMaxWidth: 18,
       },

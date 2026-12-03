@@ -17,7 +17,7 @@ export function SystemStatusPage() {
           <Button variant="outline" size="sm" onClick={() => { void refetch(); }}>Kiểm tra lại</Button>
         </div>
         {mismatchedBackend && (
-          <div className="rounded-xl border border-amber-500 bg-amber-50 p-4 text-sm text-amber-900" role="alert">
+          <div className="rounded-xl border border-amber-500 bg-amber-50 p-4 text-sm text-amber-900 dark:border-amber-400/50 dark:bg-amber-900/30 dark:text-amber-200" role="alert">
             Backend đang chạy bản <code>{mismatchedBackend}</code> còn giao diện này build từ bản{" "}
             <code>{WEB_GIT_SHA}</code>. Hai bản lệch nhau — rebuild backend trên VM trước khi kết
             luận lỗi, xem <code>docs/task/runbook.md</code>.
@@ -29,7 +29,7 @@ export function SystemStatusPage() {
             <div className="rounded-xl border bg-card p-4" key={service.name}>
               <div className="flex items-center justify-between gap-3">
                 <h2 className="font-semibold">{service.name}</h2>
-                <span aria-label={service.ok ? "Hoạt động" : "Có sự cố"} className={`flex items-center gap-2 text-sm ${service.ok ? "text-green-600" : "text-red-600"}`}>
+                <span aria-label={service.ok ? "Hoạt động" : "Có sự cố"} className={`flex items-center gap-2 text-sm ${service.ok ? "text-green-700 dark:text-green-400" : "text-red-700 dark:text-red-400"}`}>
                   <span aria-hidden className={`h-2.5 w-2.5 rounded-full ${service.ok ? "bg-green-500" : "bg-red-500"}`} />
                   {service.ok ? "Hoạt động" : "Có sự cố"}
                 </span>
