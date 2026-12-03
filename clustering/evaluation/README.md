@@ -111,3 +111,23 @@ Nam: fresh ML state per combination; replay 60s/30 windows; 4 anomaly thresholds
 x 4 ML similarities x ML on/off; all four metrics; benchmark conclusions and
 coordinated config changes. Keep the PR Draft and use `Refs #98` until both parts
 are complete.
+
+## Pairwise clustering evaluation
+
+`cluster_pairs.json` is a small, manually labeled synthetic smoke set, not a
+representative production benchmark. `same` indicates whether two messages
+should belong to the same incident family; `right_service` optionally differs.
+The HTTP status example deliberately exposes the existing numeric-normalization
+false merge. Review and expand labels with sanitized real logs before tuning.
+
+```powershell
+python -m clustering.evaluation.evaluate_pairs
+python -m clustering.evaluation.evaluate_pairs --ml
+python -m clustering.evaluation.evaluate_pairs --pairs path/to/pairs.json --ml --threshold 0.9 --margin 0.05
+```
+
+Each pair gets fresh temporary ML state, so the result measures isolated pair
+behavior rather than production history, ordering, or alert quality. The report
+includes counts, per-pair outcomes and false merge / false split rates with
+separate denominators. ML fallback fails the evaluation instead of silently
+reporting rule-only results. ML mode requires `requirements-ml.txt`.
