@@ -6,7 +6,7 @@ import { formatDateTime, formatRelative } from "@/lib/format";
 import { buildRadar, RADAR_GEOMETRY, radarPosition } from "./chart-data";
 import type { ClusterViewProps } from "./types";
 
-const { center, inner, outer } = RADAR_GEOMETRY;
+const { center, inner, outer, focusStrokeWidth } = RADAR_GEOMETRY;
 const ringRadii = Array.from({ length: 5 }, (_, index) => inner + (outer - inner) * index / 4);
 
 export function ClusterRadarView({ clusters, onSelect }: ClusterViewProps) {
@@ -20,9 +20,9 @@ export function ClusterRadarView({ clusters, onSelect }: ClusterViewProps) {
           <svg viewBox="0 0 400 400" role="group" aria-label="Radar phân bố cụm"
             className="mx-auto block w-full max-w-[27rem]">
             <defs>
-              {points.map(({ cluster, hitClip }, index) => hitClip && (
+              {points.map(({ cluster, pointClip }, index) => pointClip && (
                 <clipPath key={cluster.cluster_id} id={`${clipId}-${index}`}>
-                  <polygon points={hitClip} />
+                  <polygon points={pointClip} />
                 </clipPath>
               ))}
             </defs>
@@ -45,7 +45,7 @@ export function ClusterRadarView({ clusters, onSelect }: ClusterViewProps) {
                 );
               })}
             </g>
-            {points.map(({ cluster, service, logCount, seenAt, x, y, dotRadius, hitRadius, hitClip }, index) => {
+            {points.map(({ cluster, service, logCount, seenAt, x, y, dotRadius, hitRadius, focusRadius, pointClip }, index) => {
               const pattern = cluster.signature || cluster.cluster_id;
               return (
                 <Tooltip key={cluster.cluster_id}>
@@ -55,6 +55,7 @@ export function ClusterRadarView({ clusters, onSelect }: ClusterViewProps) {
                       tabIndex={0}
                       aria-haspopup="dialog"
                       aria-label={`Xem chấm ${pattern} · ${service}`}
+                      clipPath={pointClip ? `url(#${clipId}-${index})` : undefined}
                       className={`group/point cursor-pointer outline-none ${CLUSTER_STATUS_STYLES[cluster.status]}`}
                       onClick={(event) => {
                         event.currentTarget.focus({ preventScroll: true });
@@ -67,10 +68,9 @@ export function ClusterRadarView({ clusters, onSelect }: ClusterViewProps) {
                         }
                       }}
                     >
-                      <circle cx={x} cy={y} r={hitRadius} className="fill-transparent"
-                        clipPath={hitClip ? `url(#${clipId}-${index})` : undefined} />
+                      <circle cx={x} cy={y} r={hitRadius} className="fill-transparent" />
                       <circle cx={x} cy={y} r={dotRadius} className="fill-current" pointerEvents="none" />
-                      <circle cx={x} cy={y} r={dotRadius + 3} strokeWidth={1.5} pointerEvents="none"
+                      <circle cx={x} cy={y} r={focusRadius} strokeWidth={focusStrokeWidth} pointerEvents="none"
                         className="fill-none stroke-transparent group-hover/point:stroke-current group-focus-visible/point:stroke-current" />
                     </g>
                   </TooltipTrigger>

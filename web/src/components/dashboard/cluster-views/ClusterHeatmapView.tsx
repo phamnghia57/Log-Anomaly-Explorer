@@ -2,7 +2,7 @@ import { useMemo, useState } from "react";
 import { ClusterStatusBadge } from "@/components/StatusBadge";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
-import { CLUSTER_STATUS_STYLES } from "@/lib/cluster-status-style";
+import { CLUSTER_STATUS_LABELS, CLUSTER_STATUS_STYLES } from "@/lib/cluster-status-style";
 import { formatDateTime } from "@/lib/format";
 import { ClusterViewPagination } from "./ClusterViewPagination";
 import { buildHeatmap } from "./chart-data";
@@ -61,6 +61,7 @@ export function ClusterHeatmapView({ clusters, onSelect }: ClusterViewProps) {
                   const cluster = cells.get(pattern);
                   const logs = cluster?.logs_total ?? cluster?.log_ids?.length;
                   const logLabel = logs?.toLocaleString("vi-VN");
+                  const statusLabel = cluster && CLUSTER_STATUS_LABELS[cluster.status];
                   return (
                     <TableCell key={pattern} className="p-1 text-center font-mono text-xs">
                       {cluster ? (
@@ -69,16 +70,18 @@ export function ClusterHeatmapView({ clusters, onSelect }: ClusterViewProps) {
                             <button
                               type="button"
                               aria-haspopup="dialog"
-                              aria-label={`Mở cụm ${pattern} · ${service}`}
-                              className={`inline-flex size-16 cursor-pointer items-center justify-center rounded font-medium hover:ring-1 hover:ring-ring focus-visible:ring-2 focus-visible:ring-ring ${CLUSTER_STATUS_STYLES[cluster.status]}`}
+                              aria-label={`Mở cụm ${pattern} · ${service} · ${statusLabel} · ${logLabel === undefined ? "Chưa có số log" : `Số log ${logLabel}`}`}
+                              className={`inline-flex size-16 cursor-pointer flex-col items-center justify-center gap-0.5 rounded font-medium hover:ring-1 hover:ring-ring focus-visible:ring-2 focus-visible:ring-ring ${CLUSTER_STATUS_STYLES[cluster.status]}`}
                               onClick={() => onSelect(cluster.cluster_id)}
                             >
-                              {logLabel ?? "—"}
+                              <span>{logLabel ?? "—"}</span>
+                              <span className="font-sans text-[10px] leading-tight">{statusLabel}</span>
                             </button>
                           </TooltipTrigger>
                           <TooltipContent sideOffset={4}>
                             <div className="min-w-0 space-y-1">
                               <p className="break-words font-mono">{pattern}</p>
+                              <p>Trạng thái {statusLabel}</p>
                               <p>Score {cluster.score.toFixed(2)}</p>
                               <p>Số log {logLabel ?? "chưa có dữ liệu"}</p>
                               <p>Gần nhất {Number.isFinite(Date.parse(cluster.last_seen)) ? formatDateTime(cluster.last_seen) : "chưa có dữ liệu"}</p>

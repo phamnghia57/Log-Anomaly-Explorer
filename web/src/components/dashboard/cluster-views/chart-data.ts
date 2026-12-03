@@ -38,7 +38,7 @@ function compareHeatmapClusters(a: DashboardCluster, b: DashboardCluster) {
     || b.cluster_id.localeCompare(a.cluster_id);
 }
 
-export const RADAR_GEOMETRY = { center: 200, inner: 32, outer: 168 };
+export const RADAR_GEOMETRY = { center: 200, inner: 32, outer: 168, focusPadding: 3, focusStrokeWidth: 1.5 };
 
 export function radarPosition(angle: number, distance: number) {
   return {
@@ -66,7 +66,7 @@ function clipToNearerSide(polygon: RadarPosition[], dx: number, dy: number, limi
   return clipped;
 }
 
-function radarHitClip(point: RadarPosition, radius: number, points: readonly RadarPosition[]) {
+function radarPointClip(point: RadarPosition, radius: number, points: readonly RadarPosition[]) {
   let polygon: RadarPosition[] | undefined;
   for (const neighbor of points) {
     const dx = neighbor.x - point.x;
@@ -74,7 +74,7 @@ function radarHitClip(point: RadarPosition, radius: number, points: readonly Rad
     const distanceSquared = dx * dx + dy * dy;
     if (distanceSquared === 0 || distanceSquared >= (2 * radius) ** 2) continue;
 
-    // The perpendicular bisector cuts the hit circle into the nearer and farther sides.
+    // The perpendicular bisector keeps each marker on the side nearest its center.
     polygon = clipToNearerSide(polygon ?? [
       { x: -radius, y: -radius }, { x: radius, y: -radius },
       { x: radius, y: radius }, { x: -radius, y: radius },
@@ -132,8 +132,10 @@ export function buildRadar(clusters: readonly DashboardCluster[]) {
   }));
 
   const pointsWithTargets = points.map((point) => {
-    const hitRadius = Math.max(point.dotRadius + 3, 10);
-    return { ...point, hitRadius, hitClip: radarHitClip(point, hitRadius, points) };
+    const focusRadius = point.dotRadius + RADAR_GEOMETRY.focusPadding;
+    const hitRadius = Math.max(focusRadius, 10);
+    const clipRadius = Math.max(hitRadius, focusRadius + RADAR_GEOMETRY.focusStrokeWidth / 2);
+    return { ...point, hitRadius, focusRadius, pointClip: radarPointClip(point, clipRadius, points) };
   });
 
   return { groups, points: pointsWithTargets, rows, maxScore };

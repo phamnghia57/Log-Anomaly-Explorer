@@ -1,5 +1,5 @@
 import { lazy, Suspense, useEffect, useMemo, useRef, useState, type ComponentType } from "react";
-import { useQueries, useQueryClient, type QueryFilters } from "@tanstack/react-query";
+import { useQueries, useQueryClient } from "@tanstack/react-query";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import type { ClusterRecord, ClusterStatus } from "@/lib/api";
@@ -42,6 +42,7 @@ export function ClusterViewsSection({ facets, status, service, onStatusChange, o
   const trigger = useRef<HTMLElement | SVGElement | null>(null);
   const queryClient = useQueryClient();
   const lastList = useRef<{ since: string; updatedAt: number }>(undefined);
+  const pendingHistoryIds = useRef(new Set<string>());
   const filtered = facets?.grid;
   const sorted = useMemo(() => [...(filtered ?? [])].sort((a, b) =>
     b.score - a.score || Date.parse(b.last_seen) - Date.parse(a.last_seen) || a.cluster_id.localeCompare(b.cluster_id),
@@ -61,8 +62,10 @@ export function ClusterViewsSection({ facets, status, service, onStatusChange, o
 
   const histories = useQueries({
     queries: historyIds.map(clusterHistoryOptions),
-    combine: (results) => results.map(({ data, isPending, isFetching, isError, refetch }) => ({
-      data, isPending, isFetching, isError, refetch,
+    combine: (results) => results.map((result) => ({
+      data: result.data, isPending: result.isPending, isFetching: result.isFetching,
+      isError: result.isError, refetch: result.refetch, fetchStatus: result.fetchStatus,
+      dataUpdatedAt: result.dataUpdatedAt, errorUpdatedAt: result.errorUpdatedAt,
     })),
   });
   const historyById = useMemo(() => new Map(historyIds.map((id, index) => [id, histories[index]])), [historyIds, histories]);
@@ -79,24 +82,33 @@ export function ClusterViewsSection({ facets, status, service, onStatusChange, o
   };
 
   useEffect(() => {
-    if (!listUpdatedAt) return;
-    const previous = lastList.current;
-    lastList.current = { since, updatedAt: listUpdatedAt };
-    if (!previous || (previous.since === since && previous.updatedAt === listUpdatedAt)) return;
-
-    const queryKey = CLUSTER_HISTORY_QUERY_KEY;
+    const pending = pendingHistoryIds.current;
     const currentIds = new Set(historyIds);
-    const activeHistory: QueryFilters = {
-      queryKey,
-      type: "active",
-      predicate: ({ queryKey: [, id] }) => typeof id === "string" && currentIds.has(id),
-    };
-    // A request already in flight can predate the new cluster list.
-    void queryClient.cancelQueries(activeHistory).then(async () => {
-      await queryClient.invalidateQueries({ queryKey, refetchType: "none" });
-      await queryClient.refetchQueries(activeHistory, { cancelRefetch: false });
-    });
-  }, [historyIds, listUpdatedAt, queryClient, since]);
+    for (const id of pending) {
+      if (currentIds.has(id)) continue;
+      pending.delete(id);
+      const { queryKey } = clusterHistoryOptions(id);
+      void queryClient.invalidateQueries({ queryKey, exact: true, refetchType: "none" });
+    }
+
+    if (listUpdatedAt) {
+      const previous = lastList.current;
+      lastList.current = { since, updatedAt: listUpdatedAt };
+      if (previous && (previous.since !== since || previous.updatedAt !== listUpdatedAt)) {
+        historyIds.forEach((id) => pending.add(id));
+        void queryClient.invalidateQueries({ queryKey: CLUSTER_HISTORY_QUERY_KEY, refetchType: "none" });
+      }
+    }
+
+    // Let a slow request update the chart before starting its queued follow-up.
+    for (const [index, id] of historyIds.entries()) {
+      if (!pending.has(id) || histories[index]?.fetchStatus !== "idle") continue;
+      const { queryKey } = clusterHistoryOptions(id);
+      if (queryClient.getQueryState(queryKey)?.fetchStatus !== "idle") continue;
+      pending.delete(id);
+      void queryClient.refetchQueries({ queryKey, exact: true, type: "active" }, { cancelRefetch: false });
+    }
+  }, [histories, historyIds, listUpdatedAt, queryClient, since]);
 
   function openCluster(id: string) {
     const cluster = sorted.find((item) => item.cluster_id === id);
