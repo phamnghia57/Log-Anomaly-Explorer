@@ -218,3 +218,11 @@ For the existing Make.com ? Gmail scenario, redetermine the webhook data structu
 with a digest sample, map Gmail Subject to `subject` and plain-text Body to `message`.
 Connect the webhook directly to one Gmail send action; do not iterate `alerts` into
 separate emails. This external scenario must be updated to display the entire digest.
+
+### ML fallback observability
+
+Each worker cycle logs `Clustering ML status` as `active`, `fallback`, or
+`disabled`, together with `window_to`. Fallback also logs a warning and uses
+rule groups for that cycle; a later successful cycle reports `active` again.
+Monitor fallback warnings in your log system. This does not change the anomaly
+threshold automatically; follow the rule-only guidance in BENCHMARK.md.

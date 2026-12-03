@@ -61,6 +61,8 @@ def main():
             logs = list(store.read_logs(start.isoformat(), end.isoformat()))
             records = analyze(logs, end.isoformat(), window_seconds=seconds,
                               history_windows=history, threshold=get_threshold(), augmenter=augmenter)
+            ml_status = augmenter.last_status if augmenter is not None else "disabled"
+            logging.info("Clustering ML status: %s window_to=%s", ml_status, end.isoformat())
             check_and_alert_batch(records, window_to=end.isoformat(), store=store, incidents=incidents,
                                   on_delivery=report_delivery)
             store.write_cycle([record for _, record in records], end.isoformat())
