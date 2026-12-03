@@ -49,9 +49,11 @@ export function useCluster(clusterId: string | undefined, logsLimit?: number) {
   });
 }
 
+export const CLUSTER_HISTORY_QUERY_KEY = ["cluster-history"] as const;
+
 export function clusterHistoryOptions(clusterId: string | undefined) {
   return {
-    queryKey: ["cluster-history", clusterId],
+    queryKey: [...CLUSTER_HISTORY_QUERY_KEY, clusterId],
     queryFn: ({ signal }: { signal: AbortSignal }) => getClusterHistory(clusterId as string, signal),
     enabled: Boolean(clusterId),
   };

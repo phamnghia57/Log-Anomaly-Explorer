@@ -47,6 +47,42 @@ export function radarPosition(angle: number, distance: number) {
   };
 }
 
+type RadarPosition = ReturnType<typeof radarPosition>;
+
+function clipToNearerSide(polygon: RadarPosition[], dx: number, dy: number, limit: number) {
+  const clipped: RadarPosition[] = [];
+  let from = polygon[polygon.length - 1];
+  let fromSide = from.x * dx + from.y * dy - limit;
+  for (const to of polygon) {
+    const toSide = to.x * dx + to.y * dy - limit;
+    if ((fromSide <= 0) !== (toSide <= 0)) {
+      const fraction = fromSide / (fromSide - toSide);
+      clipped.push({ x: from.x + (to.x - from.x) * fraction, y: from.y + (to.y - from.y) * fraction });
+    }
+    if (toSide <= 0) clipped.push(to);
+    from = to;
+    fromSide = toSide;
+  }
+  return clipped;
+}
+
+function radarHitClip(point: RadarPosition, radius: number, points: readonly RadarPosition[]) {
+  let polygon: RadarPosition[] | undefined;
+  for (const neighbor of points) {
+    const dx = neighbor.x - point.x;
+    const dy = neighbor.y - point.y;
+    const distanceSquared = dx * dx + dy * dy;
+    if (distanceSquared === 0 || distanceSquared >= (2 * radius) ** 2) continue;
+
+    // The perpendicular bisector cuts the hit circle into the nearer and farther sides.
+    polygon = clipToNearerSide(polygon ?? [
+      { x: -radius, y: -radius }, { x: radius, y: -radius },
+      { x: radius, y: radius }, { x: -radius, y: radius },
+    ], dx, dy, distanceSquared / 2);
+  }
+  return polygon?.map(({ x, y }) => `${point.x + x},${point.y + y}`).join(" ");
+}
+
 function timestampOrOldest(value: string): number {
   const time = Date.parse(value);
   return Number.isFinite(time) ? time : -Infinity;
@@ -95,5 +131,10 @@ export function buildRadar(clusters: readonly DashboardCluster[]) {
     return { ...row, ...radarPosition(angle, distance), dotRadius };
   }));
 
-  return { groups, points, rows, maxScore };
+  const pointsWithTargets = points.map((point) => {
+    const hitRadius = Math.max(point.dotRadius + 3, 10);
+    return { ...point, hitRadius, hitClip: radarHitClip(point, hitRadius, points) };
+  });
+
+  return { groups, points: pointsWithTargets, rows, maxScore };
 }

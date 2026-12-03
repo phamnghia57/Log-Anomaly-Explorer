@@ -1,4 +1,4 @@
-import { useMemo } from "react";
+import { useId, useMemo } from "react";
 import { ClusterStatusBadge } from "@/components/StatusBadge";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { CLUSTER_STATUS_STYLES } from "@/lib/cluster-status-style";
@@ -11,6 +11,7 @@ const ringRadii = Array.from({ length: 5 }, (_, index) => inner + (outer - inner
 
 export function ClusterRadarView({ clusters, onSelect }: ClusterViewProps) {
   const { groups, points, rows, maxScore } = useMemo(() => buildRadar(clusters), [clusters]);
+  const clipId = useId();
 
   return (
     <div className="grafana-panel grid min-w-0 gap-5 rounded-xl border bg-card p-4 xl:grid-cols-[minmax(0,3fr)_minmax(14rem,2fr)]">
@@ -18,6 +19,13 @@ export function ClusterRadarView({ clusters, onSelect }: ClusterViewProps) {
         {points.length > 0 ? (
           <svg viewBox="0 0 400 400" role="group" aria-label="Radar phân bố cụm"
             className="mx-auto block w-full max-w-[27rem]">
+            <defs>
+              {points.map(({ cluster, hitClip }, index) => hitClip && (
+                <clipPath key={cluster.cluster_id} id={`${clipId}-${index}`}>
+                  <polygon points={hitClip} />
+                </clipPath>
+              ))}
+            </defs>
             <g aria-hidden="true">
               {ringRadii.map((radius) => (
                 <circle key={radius} cx={center} cy={center} r={radius} className="fill-none stroke-border" />
@@ -37,7 +45,7 @@ export function ClusterRadarView({ clusters, onSelect }: ClusterViewProps) {
                 );
               })}
             </g>
-            {points.map(({ cluster, service, logCount, seenAt, x, y, dotRadius }) => {
+            {points.map(({ cluster, service, logCount, seenAt, x, y, dotRadius, hitRadius, hitClip }, index) => {
               const pattern = cluster.signature || cluster.cluster_id;
               return (
                 <Tooltip key={cluster.cluster_id}>
@@ -59,7 +67,8 @@ export function ClusterRadarView({ clusters, onSelect }: ClusterViewProps) {
                         }
                       }}
                     >
-                      <circle cx={x} cy={y} r={Math.max(dotRadius + 3, 10)} className="fill-transparent" />
+                      <circle cx={x} cy={y} r={hitRadius} className="fill-transparent"
+                        clipPath={hitClip ? `url(#${clipId}-${index})` : undefined} />
                       <circle cx={x} cy={y} r={dotRadius} className="fill-current" pointerEvents="none" />
                       <circle cx={x} cy={y} r={dotRadius + 3} strokeWidth={1.5} pointerEvents="none"
                         className="fill-none stroke-transparent group-hover/point:stroke-current group-focus-visible/point:stroke-current" />

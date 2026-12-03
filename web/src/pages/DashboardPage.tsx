@@ -1,6 +1,7 @@
 import { Suspense, lazy, useEffect, useMemo, useRef, useState } from "react";
+import { useQueryClient } from "@tanstack/react-query";
 import type { ClusterStatus } from "@/lib/api";
-import { useClusteringHeartbeat, useClusters } from "@/lib/queries";
+import { CLUSTER_HISTORY_QUERY_KEY, useClusteringHeartbeat, useClusters } from "@/lib/queries";
 import { AppShell } from "@/components/layout/AppShell";
 import { StatCards } from "@/components/dashboard/StatCards";
 import { ClusterViewsSection } from "@/components/dashboard/ClusterViewsSection";
@@ -28,7 +29,9 @@ export function DashboardPage() {
   // bao giai refetch vo han, UI ket o loading mai (da gap that, xem commit
   // nay). useMemo khoa `since` lai, chi tinh lai khi NGUOI DUNG doi `range`.
   const since = useMemo(() => sinceFromRange(range), [range]);
-  const { data, isLoading, isFetching, isError, error, refetch } = useClusters(since, autoRefreshMs);
+  const { data, dataUpdatedAt, isLoading, isFetching, isError, error, refetch } = useClusters(since, autoRefreshMs);
+  const queryClient = useQueryClient();
+  const lastList = useRef<{ since: string; updatedAt: number }>(undefined);
   const { data: lastProcessedAt } = useClusteringHeartbeat(autoRefreshMs === false || !data ? false : 5_000);
   const seenHeartbeat = useRef<string | null | undefined>(undefined);
   useEffect(() => {
@@ -36,6 +39,19 @@ export function DashboardPage() {
     if (seenHeartbeat.current !== undefined && seenHeartbeat.current !== lastProcessedAt) void refetch();
     seenHeartbeat.current = lastProcessedAt;
   }, [lastProcessedAt, refetch]);
+
+  useEffect(() => {
+    if (!dataUpdatedAt) return;
+    const previous = lastList.current;
+    lastList.current = { since, updatedAt: dataUpdatedAt };
+    if (previous?.since !== since || previous.updatedAt === dataUpdatedAt) return;
+
+    // Even an unfinished first history request may predate the refreshed list.
+    const queryKey = CLUSTER_HISTORY_QUERY_KEY;
+    void queryClient.cancelQueries({ queryKey, type: "active" }).then(() =>
+      queryClient.invalidateQueries({ queryKey, refetchType: "active" }),
+    );
+  }, [dataUpdatedAt, queryClient, since]);
 
   // Loc hien thi theo status + service o client (data da tai day du trong
   // khoang thoi gian). Cross-filter: moi facet dem tren tap DA LOC BOI FACET
