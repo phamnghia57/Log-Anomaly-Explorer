@@ -1,4 +1,4 @@
-﻿"""Evaluate labeled message pairs independently; no production ML state is modified."""
+"""Evaluate labeled message pairs independently; no production ML state is modified."""
 import argparse
 import json
 from pathlib import Path

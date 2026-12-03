@@ -1,4 +1,4 @@
-﻿import builtins
+import builtins
 import logging
 
 import pytest

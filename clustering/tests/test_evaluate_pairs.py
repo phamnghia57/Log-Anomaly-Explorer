@@ -1,4 +1,4 @@
-﻿import pytest
+import pytest
 from clustering.evaluation.evaluate_pairs import evaluate
 
 

@@ -1,4 +1,4 @@
-﻿[
+[
   {"id":"dynamic-id", "service":"web", "left":"User 123 not found", "right":"User 456 not found", "same":true},
   {"id":"dynamic-ip", "service":"web", "left":"Connection to 192.168.1.1 failed", "right":"Connection to 10.0.0.2 failed", "same":true},
   {"id":"dynamic-uuid", "service":"api", "left":"Order 550e8400-e29b-41d4-a716-446655440000 failed", "right":"Order 123e4567-e89b-12d3-a456-426614174000 failed", "same":true},
