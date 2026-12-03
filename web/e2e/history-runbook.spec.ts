@@ -27,18 +27,23 @@ test("dashboard renders score history and links to the runbook", async ({ page }
   const docs = page.getByRole("link", { name: "Runbook/Docs" });
   await expect(docs).toHaveAttribute("href", "https://github.com/phamnghia57/Log-Anomaly-Explorer/blob/main/docs/task/runbook.md");
   await expect(docs).toHaveAttribute("target", "_blank");
-  const clusterLink = page.locator(`a[href="/clusters/${cluster.cluster_id}"]`);
-  const card = clusterLink.locator("..");
+  const clusterButton = page.getByRole("button", { name: `Mở cụm ${cluster.signature}` });
+  const card = clusterButton.locator("..");
   await expect(card).toContainText(cluster.signature);
   await expect(card.locator("canvas")).toBeVisible();
   await expect(card.locator("canvas")).toHaveCSS("height", "40px");
   await expect(card).not.toContainText("Kéo thanh để phóng to thời gian");
   await page.screenshot({ path: testInfo.outputPath("dashboard-history.png"), fullPage: true });
-  // The compact chart must not intercept navigation to the full incident chart.
+  // The compact chart must not intercept the card's detail action.
   await card.locator("canvas").scrollIntoViewIfNeeded();
   const chartBounds = await card.locator("canvas").boundingBox();
   expect(chartBounds).not.toBeNull();
   await page.mouse.click(chartBounds!.x + chartBounds!.width / 2, chartBounds!.y + chartBounds!.height / 2);
+  const detail = page.getByRole("dialog", { name: "Chi tiết cụm" });
+  await expect(detail.getByRole("heading", { name: "Xu hướng anomaly score" })).toBeVisible();
+  await detail.getByRole("link", { name: "Xem chi tiết đầy đủ" }).click();
+  await expect(page).toHaveURL(`/clusters/${cluster.cluster_id}`);
+  await expect(page.getByRole("heading", { name: "Incident View", exact: true })).toBeVisible();
   await expect(page.getByRole("heading", { name: "Xu hướng anomaly score" })).toBeVisible();
   await expect(page.locator("canvas")).toBeVisible();
   await expect(page.locator("canvas")).toHaveCSS("height", "360px");

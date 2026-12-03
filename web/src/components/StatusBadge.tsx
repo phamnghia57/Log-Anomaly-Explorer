@@ -1,24 +1,13 @@
 import type { ClusterStatus, LogLevel } from "@/lib/api";
+import { CLUSTER_STATUS_LABELS, CLUSTER_STATUS_STYLES } from "@/lib/cluster-status-style";
 import { cn } from "@/lib/utils";
 import { Badge } from "@/components/ui/badge";
 
-const CLUSTER_STYLES: Record<ClusterStatus, string> = {
-  normal: "bg-muted text-muted-foreground",
-  anomalous: "bg-amber-100 text-amber-800 dark:bg-amber-900/40 dark:text-amber-300",
-  alerted: "bg-red-100 text-red-700 dark:bg-red-900/40 dark:text-red-300",
-};
-
-const CLUSTER_LABELS: Record<ClusterStatus, string> = {
-  normal: "Normal",
-  anomalous: "Anomalous",
-  alerted: "Alerted",
-};
-
 export function ClusterStatusBadge({ status }: { status: ClusterStatus }) {
   return (
-    <Badge variant="outline" className={cn("gap-1.5 border-transparent font-medium", CLUSTER_STYLES[status])}>
+    <Badge variant="outline" className={cn("gap-1.5 border-transparent font-medium", CLUSTER_STATUS_STYLES[status])}>
       {status === "alerted" && <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-red-500" />}
-      {CLUSTER_LABELS[status]}
+      {CLUSTER_STATUS_LABELS[status]}
     </Badge>
   );
 }

@@ -25,7 +25,7 @@ test("login persists a session, redirects to dashboard and restores it after rel
   await page.getByLabel("Mật khẩu").fill("test-password");
   await page.getByRole("button", { name: "Đăng nhập", exact: true }).click();
 
-  await expect(page).toHaveURL("/");
+  await expect(page).toHaveURL("/?view=card");
   await expect(page.getByRole("heading", { name: "Dashboard", exact: true })).toBeVisible();
   // StrictMode + AbortSignal co the huy mount dau va fetch lai trong dev.
   await expect.poll(() => authenticatedQueries).toBeGreaterThanOrEqual(1);
