@@ -5,6 +5,8 @@ import { useSearchLogs, useSearchAggregations } from "@/lib/queries";
 import { AppShell } from "@/components/layout/AppShell";
 import { SearchForm, type SearchFormValues } from "@/components/SearchForm";
 import { LogTable } from "@/components/LogTable";
+import { ExportLogs } from "@/components/ExportLogs";
+import { SavedSearch } from "@/components/SavedSearch";
 import { Skeleton } from "@/components/ui/skeleton";
 
 // Keep ECharts out of the initial bundle; load it only when search aggregates are displayed.
@@ -23,7 +25,7 @@ export function SearchPage() {
 
   useEffect(() => {
     if (traceIdFromUrl) {
-      setParams({ trace_id: traceIdFromUrl });
+      setParams((previous) => previous.trace_id === traceIdFromUrl ? previous : { trace_id: traceIdFromUrl });
       setHasSearched(true);
     }
   }, [traceIdFromUrl]);
@@ -45,7 +47,8 @@ export function SearchPage() {
               tren URL doi (vd. bam trace trong ket qua search ngay tren trang nay) -
               react-hook-form chi ap dung defaultValues luc mount, khong tu dong
               cap nhat khi props doi neu khong co key. */}
-          <SearchForm key={`${traceIdFromUrl ?? "empty"}:${params.level ?? ""}:${params.service ?? ""}`} defaultValues={{ ...params, trace_id: traceIdFromUrl ?? params.trace_id }} onSubmit={runSearch} />
+          <SavedSearch params={params} onLoad={runSearch} />
+          <SearchForm key={JSON.stringify(params)} defaultValues={{ ...params, trace_id: traceIdFromUrl ?? params.trace_id }} onSubmit={runSearch} />
         </div>
 
         {isError && (
@@ -100,6 +103,7 @@ export function SearchPage() {
 
         {!isFetching && data && (
           <>
+            <ExportLogs logs={data.results} total={data.total} />
             <p className="text-xs text-muted-foreground">{data.total} kết quả</p>
             <LogTable logs={data.results} onTraceClick={(traceId) => setUrlParams({ trace_id: traceId })} />
           </>

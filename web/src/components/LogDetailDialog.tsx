@@ -1,5 +1,6 @@
 import { getJaegerTraceUrl, type StructuredLog } from "@/lib/api";
 import { formatDateTime } from "@/lib/format";
+import { CopyValue } from "@/components/CopyValue";
 import { LevelTag } from "@/components/StatusBadge";
 import {
   Dialog,
@@ -39,6 +40,7 @@ export function LogDetailDialog({
               <div className="flex gap-1">
                 <dt className="font-medium text-muted-foreground">trace_id:</dt>
                 <dd className="truncate font-mono">{log.trace_id}</dd>
+                {log.trace_id && <CopyValue value={log.trace_id} label="trace ID" />}
               </div>
               <div className="flex gap-1">
                 <dt className="font-medium text-muted-foreground">span_id:</dt>
