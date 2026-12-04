@@ -80,13 +80,15 @@ export function SearchPage() {
           </div>
         )}
 
-        {isFetching && (
+        {isFetching && !data && (
           <div className="space-y-2">
             {Array.from({ length: 5 }).map((_, i) => (
               <Skeleton key={i} className="h-11" />
             ))}
           </div>
         )}
+
+        {isFetching && data && <p role="status" className="text-sm text-muted-foreground">Đang cập nhật kết quả…</p>}
 
         {aggregates && hasSearched && (
           <section className="rounded-xl border bg-card p-4" aria-label="Phân bố log theo thời gian">
@@ -124,12 +126,17 @@ export function SearchPage() {
           <p role="alert" className="text-sm text-destructive">Không tải được histogram/facets.</p>
         )}
 
-        {!isFetching && data && (
+        {data && !isError && (
           <>
             <ExportLogs logs={data.results} total={data.total} />
             <p className="text-xs text-muted-foreground">{data.total} kết quả</p>
+            {data.results.length === 0 && (
+              <p role="status" className="rounded-lg border border-dashed p-6 text-sm text-muted-foreground">
+                Không có log nào trong trang này. Hãy thử điều chỉnh bộ lọc hoặc quay lại trang trước.
+              </p>
+            )}
             <LogTable logs={data.results} onTraceClick={(traceId) => setUrlParams({ trace_id: traceId })} />
-            {data.total > PAGE_SIZE && (
+            {(page > 0 || data.total > PAGE_SIZE) && (
               <nav aria-label="Phân trang kết quả" className="flex items-center gap-3 text-sm">
                 <button type="button" disabled={page === 0} onClick={() => setPage((p) => p - 1)}>Trang trước</button>
                 <span>Trang {page + 1} / {Math.ceil(data.total / PAGE_SIZE)}</span>
