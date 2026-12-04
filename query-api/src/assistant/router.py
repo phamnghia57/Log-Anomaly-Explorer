@@ -41,8 +41,13 @@ def _require_cluster_store(request: Request):
     return cluster_store
 
 
+def _conversation_repository(request: Request):
+    resolve = getattr(request.app.state, "assistant_conversation_resolver", None)
+    return resolve() if resolve else request.app.state.assistant_conversations
+
+
 def _require_conversation_repository(request: Request):
-    repository = request.app.state.assistant_conversations
+    repository = _conversation_repository(request)
     if repository is None:
         raise HTTPException(status_code=503, detail="assistant storage chua san sang")
     return repository
@@ -66,7 +71,7 @@ def assistant_health(request: Request):
     KHONG goi Azure OpenAI o day (poll 15s/lan se ton phi) - chi doc cau hinh
     + ket qua lan goi that gan nhat (xem service.last_call_status).
     """
-    if request.app.state.assistant_conversations is None:
+    if _conversation_repository(request) is None:
         return {"status": "kho hội thoại chưa sẵn sàng", "service": "ai-assistant"}
 
     try:

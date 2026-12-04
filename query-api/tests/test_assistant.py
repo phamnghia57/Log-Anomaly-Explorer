@@ -732,6 +732,26 @@ class TestAssistantHealth:
             main.app.state.assistant_conversations = original
         assert body["status"] == "kho hội thoại chưa sẵn sàng"
 
+    def test_kho_hoi_thoai_tu_phuc_hoi_khi_opensearch_len_sau(self, clusters, azure_openai_env,
+                                                              monkeypatch):
+        fake = FakeConversationRepository()
+        attempts = []
+        monkeypatch.setattr(main, "_build_conversation_repository",
+                            lambda: attempts.append(1) or (fake if len(attempts) > 1 else None))
+        monkeypatch.setattr(main, "start_assistant_retention", lambda repository: None)
+        monkeypatch.setattr(main, "_conversation_last_attempt", -main.CONVERSATION_RETRY_SECONDS)
+        original = main.app.state.assistant_conversations
+        main.app.state.assistant_conversations = None
+        try:
+            assert client.get("/assistant/health").json()["status"] == "kho hội thoại chưa sẵn sàng"
+            assert client.get("/assistant/health").json()["status"] == "kho hội thoại chưa sẵn sàng"
+            assert len(attempts) == 1  # chua toi han thu lai
+            monkeypatch.setattr(main, "_conversation_last_attempt", -main.CONVERSATION_RETRY_SECONDS)
+            assert client.get("/assistant/health").json()["status"] == "ok"
+            assert main.app.state.assistant_conversations is fake
+        finally:
+            main.app.state.assistant_conversations = original
+
     def test_bao_loi_cua_lan_goi_azure_gan_nhat(self, clusters, conversations, azure_openai_env,
                                                 monkeypatch):
         clusters.records = [record("c1")]
