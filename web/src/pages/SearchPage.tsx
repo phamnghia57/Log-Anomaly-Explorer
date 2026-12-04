@@ -75,8 +75,13 @@ export function SearchPage() {
         </div>
 
         {isError && (
-          <div className="rounded-lg border border-destructive/30 bg-destructive/10 px-4 py-3 text-sm text-destructive">
+          <div role="alert" className="rounded-lg border border-destructive/30 bg-destructive/10 px-4 py-3 text-sm text-destructive">
             {error instanceof Error ? error.message : "Tìm kiếm thất bại."}
+            {page > 0 && (
+              <button type="button" className="ml-3 underline" onClick={() => setPage((p) => p - 1)}>
+                Quay lại trang trước
+              </button>
+            )}
           </div>
         )}
 
@@ -139,7 +144,7 @@ export function SearchPage() {
             {(page > 0 || data.total > PAGE_SIZE) && (
               <nav aria-label="Phân trang kết quả" className="flex items-center gap-3 text-sm">
                 <button type="button" disabled={page === 0} onClick={() => setPage((p) => p - 1)}>Trang trước</button>
-                <span>Trang {page + 1} / {Math.ceil(data.total / PAGE_SIZE)}</span>
+                <span>Trang {page + 1} / {Math.max(1, Math.ceil(data.total / PAGE_SIZE))}</span>
                 <button type="button" disabled={(page + 1) * PAGE_SIZE >= data.total} onClick={() => setPage((p) => p + 1)}>Trang sau</button>
               </nav>
             )}
