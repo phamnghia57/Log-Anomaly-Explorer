@@ -16,25 +16,32 @@ const SearchAggregationsChart = lazy(() =>
   })),
 );
 
+const PAGE_SIZE = 50;
+
 export function SearchPage() {
   const [urlParams, setUrlParams] = useSearchParams();
   const traceIdFromUrl = urlParams.get("trace_id") ?? undefined;
 
   const [params, setParams] = useState<SearchParams>({ trace_id: traceIdFromUrl });
   const [hasSearched, setHasSearched] = useState(Boolean(traceIdFromUrl));
+  const [page, setPage] = useState(0);
 
   useEffect(() => {
     if (traceIdFromUrl) {
       setParams((previous) => previous.trace_id === traceIdFromUrl ? previous : { trace_id: traceIdFromUrl });
       setHasSearched(true);
+      setPage(0);
     }
   }, [traceIdFromUrl]);
 
-  const { data, isFetching, isError, error } = useSearchLogs(params, hasSearched);
+  const { data, isFetching, isError, error } = useSearchLogs(
+    { ...params, limit: String(PAGE_SIZE), offset: String(page * PAGE_SIZE) }, hasSearched,
+  );
   const { data: aggregates, isError: aggregatesError } = useSearchAggregations(params, hasSearched && Boolean(data));
 
   const runSearch = (values: SearchFormValues) => {
     setParams(values);
+    setPage(0);
     setHasSearched(true);
     setUrlParams(values.trace_id ? { trace_id: values.trace_id } : {});
   };
@@ -76,7 +83,7 @@ export function SearchPage() {
                 <h3 className="mb-2 text-xs font-medium text-muted-foreground">Level (chọn để lọc)</h3>
                 <div className="flex flex-wrap gap-2">
                   {aggregates.levels.map((item) => (
-                    <button type="button" key={item.key} onClick={() => setParams({ ...params, level: item.key })}
+                    <button type="button" key={item.key} onClick={() => { setParams({ ...params, level: item.key }); setPage(0); }}
                       className="rounded-md border px-2 py-1 text-xs hover:bg-accent" aria-label={`Lọc level ${item.key}`}>
                       {item.key}: {item.count}
                     </button>
@@ -87,7 +94,7 @@ export function SearchPage() {
                 <h3 className="mb-2 text-xs font-medium text-muted-foreground">Service (chọn để lọc)</h3>
                 <div className="flex flex-wrap gap-2">
                   {aggregates.services.map((item) => (
-                    <button type="button" key={item.key} onClick={() => setParams({ ...params, service: item.key })}
+                    <button type="button" key={item.key} onClick={() => { setParams({ ...params, service: item.key }); setPage(0); }}
                       className="rounded-md border px-2 py-1 text-xs hover:bg-accent" aria-label={`Lọc service ${item.key}`}>
                       {item.key}: {item.count}
                     </button>
@@ -106,6 +113,13 @@ export function SearchPage() {
             <ExportLogs logs={data.results} total={data.total} />
             <p className="text-xs text-muted-foreground">{data.total} kết quả</p>
             <LogTable logs={data.results} onTraceClick={(traceId) => setUrlParams({ trace_id: traceId })} />
+            {data.total > PAGE_SIZE && (
+              <nav aria-label="Phân trang kết quả" className="flex items-center gap-3 text-sm">
+                <button type="button" disabled={page === 0} onClick={() => setPage((p) => p - 1)}>Trang trước</button>
+                <span>Trang {page + 1} / {Math.ceil(data.total / PAGE_SIZE)}</span>
+                <button type="button" disabled={(page + 1) * PAGE_SIZE >= data.total} onClick={() => setPage((p) => p + 1)}>Trang sau</button>
+              </nav>
+            )}
           </>
         )}
 
