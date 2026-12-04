@@ -17,22 +17,42 @@ const SearchAggregationsChart = lazy(() =>
 );
 
 const PAGE_SIZE = 50;
+const SEARCH_FIELDS = ["service", "trace_id", "level", "q", "from"] as const;
+const LEVELS = ["", "DEBUG", "INFO", "WARN", "ERROR", "FATAL"];
+
+function readSearchParams(url: URLSearchParams): SearchFormValues {
+  const values: SearchFormValues = {};
+  for (const key of SEARCH_FIELDS) {
+    const value = url.get(key);
+    if (!value) continue;
+    if (key === "level") {
+      if (LEVELS.includes(value)) values.level = value as SearchFormValues["level"];
+    } else {
+      values[key] = value;
+    }
+  }
+  return values;
+}
+
+function writeSearchParams(values: SearchFormValues): URLSearchParams {
+  const url = new URLSearchParams({ searched: "1" });
+  for (const key of SEARCH_FIELDS) {
+    if (values[key]) url.set(key, values[key]);
+  }
+  return url;
+}
 
 export function SearchPage() {
   const [urlParams, setUrlParams] = useSearchParams();
-  const traceIdFromUrl = urlParams.get("trace_id") ?? undefined;
-
-  const [params, setParams] = useState<SearchParams>({ trace_id: traceIdFromUrl });
-  const [hasSearched, setHasSearched] = useState(Boolean(traceIdFromUrl));
+  const [params, setParams] = useState<SearchParams>(() => readSearchParams(urlParams));
+  const [hasSearched, setHasSearched] = useState(() => urlParams.has("searched") || SEARCH_FIELDS.some((key) => urlParams.has(key)));
   const [page, setPage] = useState(0);
 
   useEffect(() => {
-    if (traceIdFromUrl) {
-      setParams((previous) => previous.trace_id === traceIdFromUrl ? previous : { trace_id: traceIdFromUrl });
-      setHasSearched(true);
-      setPage(0);
-    }
-  }, [traceIdFromUrl]);
+    setParams(readSearchParams(urlParams));
+    setHasSearched(urlParams.has("searched") || SEARCH_FIELDS.some((key) => urlParams.has(key)));
+    setPage(0);
+  }, [urlParams]);
 
   const { data, isFetching, isError, error } = useSearchLogs(
     { ...params, limit: String(PAGE_SIZE), offset: String(page * PAGE_SIZE) }, hasSearched,
@@ -43,19 +63,15 @@ export function SearchPage() {
     setParams(values);
     setPage(0);
     setHasSearched(true);
-    setUrlParams(values.trace_id ? { trace_id: values.trace_id } : {});
+    setUrlParams(writeSearchParams(values));
   };
 
   return (
     <AppShell title="Search log">
       <div className="space-y-6">
         <div className="rounded-xl border bg-card p-4">
-          {/* key = traceIdFromUrl: remount form de dong bo lai input khi trace_id
-              tren URL doi (vd. bam trace trong ket qua search ngay tren trang nay) -
-              react-hook-form chi ap dung defaultValues luc mount, khong tu dong
-              cap nhat khi props doi neu khong co key. */}
           <SavedSearch params={params} onLoad={runSearch} />
-          <SearchForm key={JSON.stringify(params)} defaultValues={{ ...params, trace_id: traceIdFromUrl ?? params.trace_id }} onSubmit={runSearch} />
+          <SearchForm key={JSON.stringify(params)} defaultValues={params} onSubmit={runSearch} />
         </div>
 
         {isError && (
@@ -83,7 +99,7 @@ export function SearchPage() {
                 <h3 className="mb-2 text-xs font-medium text-muted-foreground">Level (chọn để lọc)</h3>
                 <div className="flex flex-wrap gap-2">
                   {aggregates.levels.map((item) => (
-                    <button type="button" key={item.key} onClick={() => { setParams({ ...params, level: item.key }); setPage(0); }}
+                    <button type="button" key={item.key} onClick={() => runSearch({ ...params, level: item.key })}
                       className="rounded-md border px-2 py-1 text-xs hover:bg-accent" aria-label={`Lọc level ${item.key}`}>
                       {item.key}: {item.count}
                     </button>
@@ -94,7 +110,7 @@ export function SearchPage() {
                 <h3 className="mb-2 text-xs font-medium text-muted-foreground">Service (chọn để lọc)</h3>
                 <div className="flex flex-wrap gap-2">
                   {aggregates.services.map((item) => (
-                    <button type="button" key={item.key} onClick={() => { setParams({ ...params, service: item.key }); setPage(0); }}
+                    <button type="button" key={item.key} onClick={() => runSearch({ ...params, service: item.key })}
                       className="rounded-md border px-2 py-1 text-xs hover:bg-accent" aria-label={`Lọc service ${item.key}`}>
                       {item.key}: {item.count}
                     </button>
