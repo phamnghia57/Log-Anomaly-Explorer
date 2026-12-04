@@ -25,6 +25,7 @@ from __future__ import annotations
 
 import logging
 import asyncio
+import time
 from contextlib import asynccontextmanager
 from datetime import datetime, timedelta, timezone
 
@@ -151,6 +152,27 @@ app.state.store = store
 app.state.cluster_store = cluster_store
 app.state.incident_repository = IncidentRepository(cluster_store) if cluster_store is not None else None
 app.state.assistant_conversations = _build_conversation_repository()
+
+CONVERSATION_RETRY_SECONDS = 30
+_conversation_last_attempt = time.monotonic()
+
+
+def _resolve_conversation_repository():
+    """Kho hoi thoai, tu dung lai neu luc khoi dong OpenSearch chua len (khong
+    can restart query-api). Thu lai toi da 1 lan / CONVERSATION_RETRY_SECONDS."""
+    global _conversation_last_attempt
+    if app.state.assistant_conversations is None:
+        now = time.monotonic()
+        if now - _conversation_last_attempt >= CONVERSATION_RETRY_SECONDS:
+            _conversation_last_attempt = now
+            repository = _build_conversation_repository()
+            if repository is not None:
+                app.state.assistant_conversations = repository
+                start_assistant_retention(repository)
+    return app.state.assistant_conversations
+
+
+app.state.assistant_conversation_resolver = _resolve_conversation_repository
 app.include_router(assistant_router, dependencies=[Depends(require_admin)])
 # /assistant/health KHONG gan require_admin: trang "Trang thai he thong" doc
 # health cua moi service bang fetch thuong (khong kem token), giong
