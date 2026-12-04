@@ -18,6 +18,7 @@ class TfidfAugmenter:
         self.threshold = threshold
         self.margin = margin
         self.max_templates = max_templates
+        self.last_status = "not_run"
 
     @staticmethod
     def _guards(text):
@@ -92,7 +93,9 @@ class TfidfAugmenter:
             temporary = self.state_path.with_suffix(self.state_path.suffix + ".tmp")
             temporary.write_text(json.dumps(state, ensure_ascii=False), encoding="utf-8")
             os.replace(temporary, self.state_path)
+            self.last_status = "active"
             return result
         except Exception:
+            self.last_status = "fallback"
             logger.warning("ML augmentation unavailable; using rule groups", exc_info=True)
             return identity
