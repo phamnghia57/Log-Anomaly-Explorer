@@ -2,10 +2,10 @@ import { Route, Routes } from "react-router-dom";
 import { lazy, Suspense } from "react";
 import { AnonymousOnly, AuthAvailability, RequireAuth } from "@/components/auth/AuthRoutes";
 import { AuthSessionManager } from "@/components/auth/AuthSessionManager";
+import { DashboardPage } from "@/pages/DashboardPage";
+import { SystemStatusPage } from "@/pages/SystemStatusPage";
 
-const DashboardPage = lazy(() => import("@/pages/DashboardPage").then((m) => ({ default: m.DashboardPage })));
 const SearchPage = lazy(() => import("@/pages/SearchPage").then((m) => ({ default: m.SearchPage })));
-const SystemStatusPage = lazy(() => import("@/pages/SystemStatusPage").then((m) => ({ default: m.SystemStatusPage })));
 const ClusterDetailPage = lazy(() => import("@/pages/ClusterDetailPage").then((m) => ({ default: m.ClusterDetailPage })));
 const LoginPage = lazy(() => import("@/pages/LoginPage").then((m) => ({ default: m.LoginPage })));
 
