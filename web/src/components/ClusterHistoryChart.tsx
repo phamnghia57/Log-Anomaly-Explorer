@@ -11,7 +11,7 @@ import { formatDateTime } from "@/lib/format";
 
 echarts.use([LineChart, DataZoomComponent, GridComponent, TooltipComponent, CanvasRenderer]);
 
-export function ClusterHistoryChart({ points, compact = false }: { points: ClusterHistoryPoint[]; compact?: boolean }) {
+export function ClusterHistoryChart({ points, compact = false }: { points: readonly ClusterHistoryPoint[]; compact?: boolean }) {
   const { resolvedTheme } = useTheme();
   const chartTheme = getChartTheme(resolvedTheme);
   const option = useMemo(() => {

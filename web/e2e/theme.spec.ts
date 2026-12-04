@@ -47,7 +47,7 @@ test("keeps the theme across login and logout on mobile", async ({ page }) => {
   await page.getByLabel("Tên đăng nhập").fill("test-admin");
   await page.getByLabel("Mật khẩu").fill("test-password");
   await page.getByRole("button", { name: "Đăng nhập", exact: true }).click();
-  await expect(page).toHaveURL("/");
+  await expect(page).toHaveURL("/?view=card");
   await expect(menu).toBeVisible();
   await expect(root).toHaveClass(/\bdark\b/);
 

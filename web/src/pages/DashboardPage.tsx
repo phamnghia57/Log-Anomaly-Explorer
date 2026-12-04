@@ -3,9 +3,7 @@ import type { ClusterStatus } from "@/lib/api";
 import { useClusteringHeartbeat, useClusters } from "@/lib/queries";
 import { AppShell } from "@/components/layout/AppShell";
 import { StatCards } from "@/components/dashboard/StatCards";
-import { ClusterGrid } from "@/components/dashboard/ClusterGrid";
-import { StatusFacets } from "@/components/dashboard/StatusFacets";
-import { ServiceFacets } from "@/components/dashboard/ServiceFacets";
+import { ClusterViewsSection } from "@/components/dashboard/ClusterViewsSection";
 import { crossFilterClusters } from "@/components/dashboard/facet-filters";
 import {
   TimeRangeControl, sinceFromRange, type TimeRangeKey,
@@ -30,7 +28,7 @@ export function DashboardPage() {
   // bao giai refetch vo han, UI ket o loading mai (da gap that, xem commit
   // nay). useMemo khoa `since` lai, chi tinh lai khi NGUOI DUNG doi `range`.
   const since = useMemo(() => sinceFromRange(range), [range]);
-  const { data, isLoading, isFetching, isError, error, refetch } = useClusters(since, autoRefreshMs);
+  const { data, dataUpdatedAt, isLoading, isFetching, isError, error, refetch } = useClusters(since, autoRefreshMs);
   const { data: lastProcessedAt } = useClusteringHeartbeat(autoRefreshMs === false || !data ? false : 5_000);
   const seenHeartbeat = useRef<string | null | undefined>(undefined);
   useEffect(() => {
@@ -91,26 +89,11 @@ export function DashboardPage() {
           </div>
         )}
 
-        <div>
-          <h2 className="mb-3 text-sm font-semibold text-muted-foreground">Cụm bất thường</h2>
-
-          <div className="grid gap-4 lg:grid-cols-[180px_1fr]">
-            <aside className="lg:sticky lg:top-6 lg:self-start space-y-4">
-              {facets && <StatusFacets clusters={facets.forStatusFacets} value={status} onChange={setStatus} />}
-              {facets && <ServiceFacets clusters={facets.forServiceFacets} value={service} onChange={setService} />}
-            </aside>
-
-            {isLoading ? (
-              <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
-                {Array.from({ length: 3 }).map((_, i) => (
-                  <Skeleton key={i} className="h-36" />
-                ))}
-              </div>
-            ) : (
-              filtered && <ClusterGrid clusters={filtered} />
-            )}
-          </div>
-        </div>
+        <ClusterViewsSection
+          facets={facets} status={status} service={service}
+          onStatusChange={setStatus} onServiceChange={setService}
+          since={since} listUpdatedAt={dataUpdatedAt} isLoading={isLoading}
+        />
       </div>
     </AppShell>
   );

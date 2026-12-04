@@ -4,9 +4,10 @@ import { expect, test } from "./authenticated-test";
 test("bam vao 1 cum -> xem Incident View -> bam trace -> nhay sang Search loc dung", async ({ page }) => {
   await page.goto("/");
 
-  const firstCard = page.locator("a[href^='/clusters/']").first();
+  const firstCard = page.getByRole("button", { name: /^Mở cụm / }).first();
   await expect(firstCard).toBeVisible({ timeout: 15000 });
   await firstCard.click();
+  await page.getByRole("dialog", { name: "Chi tiết cụm" }).getByRole("link", { name: "Xem chi tiết đầy đủ" }).click();
 
   await expect(page).toHaveURL(/\/clusters\/.+/);
   await expect(page.getByText("Anomaly score", { exact: true })).toBeVisible();

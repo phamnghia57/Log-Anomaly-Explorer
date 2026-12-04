@@ -49,12 +49,18 @@ export function useCluster(clusterId: string | undefined, logsLimit?: number) {
   });
 }
 
-export function useClusterHistory(clusterId: string | undefined) {
-  return useQuery({
-    queryKey: ["cluster-history", clusterId],
-    queryFn: ({ signal }) => getClusterHistory(clusterId as string, signal),
+export const CLUSTER_HISTORY_QUERY_KEY = ["cluster-history"] as const;
+
+export function clusterHistoryOptions(clusterId: string | undefined) {
+  return {
+    queryKey: [...CLUSTER_HISTORY_QUERY_KEY, clusterId],
+    queryFn: ({ signal }: { signal: AbortSignal }) => getClusterHistory(clusterId as string, signal),
     enabled: Boolean(clusterId),
-  });
+  };
+}
+
+export function useClusterHistory(clusterId: string | undefined) {
+  return useQuery(clusterHistoryOptions(clusterId));
 }
 
 export function useUpdateIncident(clusterId: string) {
