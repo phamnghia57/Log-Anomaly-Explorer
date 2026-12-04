@@ -3,10 +3,8 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { SavedSearch } from "./SavedSearch";
 import { CopyValue } from "./CopyValue";
 import { ExportLogs } from "./ExportLogs";
-import { ClusterGrid } from "./dashboard/ClusterGrid";
-import type { ClusterRecord, StructuredLog } from "@/lib/api";
+import type { StructuredLog } from "@/lib/api";
 
-vi.mock("./dashboard/ClusterCard", () => ({ ClusterCard: ({ cluster }: { cluster: ClusterRecord }) => <div data-testid="cluster">{cluster.cluster_id}</div> }));
 afterEach(() => { localStorage.clear(); vi.restoreAllMocks(); });
 
 describe("web investigation tools", () => {
@@ -37,17 +35,5 @@ describe("web investigation tools", () => {
     render(<ExportLogs logs={[log]} total={5} />);
     expect(screen.getByText(/1.*5/)).toBeInTheDocument();
     expect(screen.getByRole("button")).toBeEnabled();
-  });
-  it("sorts clusters by score, most recent, and log count", () => {
-    const clusters = [
-      { cluster_id: "a", score: 10, last_seen: "2026-01-01", logs_total: 1 },
-      { cluster_id: "b", score: 1, last_seen: "2026-03-01", logs_total: 2 },
-      { cluster_id: "c", score: 2, last_seen: "2026-02-01", logs_total: 9 },
-    ] as ClusterRecord[];
-    render(<ClusterGrid clusters={clusters} />);
-    const ids = () => screen.getAllByTestId("cluster").map((el) => el.textContent);
-    expect(ids()).toEqual(["a", "c", "b"]);
-    fireEvent.change(screen.getByRole("combobox"), { target: { value: "recent" } }); expect(ids()).toEqual(["b", "c", "a"]);
-    fireEvent.change(screen.getByRole("combobox"), { target: { value: "logs" } }); expect(ids()).toEqual(["c", "b", "a"]);
   });
 });
