@@ -12,6 +12,7 @@ const TOOL_LABELS: Record<string, string> = {
   search_related_logs: "Đang tìm log liên quan…",
   list_active_clusters: "Đang kiểm tra các cụm khác đang bất thường…",
 };
+const FOLLOW_DISTANCE = 80;
 
 function assistantLink(url: string): string | undefined {
   try {
@@ -80,7 +81,7 @@ export function AssistantPanel({ clusterId }: { clusterId: string }) {
     }));
   });
   const bottomRef = useRef<HTMLDivElement>(null);
-  const followLatest = useRef(false);
+  const followFromScrollY = useRef<number | null>(null);
   // AbortController cho nut "Dung": cho phep nguoi dung huy cau hoi dang cho
   // (vd. model dong reasoning suy luan qua lau) de hoi lai cau khac, thay vi
   // phai cho den khi request cu tu ket thuc.
@@ -93,14 +94,28 @@ export function AssistantPanel({ clusterId }: { clusterId: string }) {
   useEffect(() => {
     const updateFollowLatest = () => {
       const bottom = bottomRef.current?.getBoundingClientRect().bottom;
-      followLatest.current = bottom !== undefined && bottom <= window.innerHeight + 80;
+      followFromScrollY.current = bottom !== undefined && bottom <= window.innerHeight + FOLLOW_DISTANCE
+        ? window.scrollY
+        : null;
     };
     window.addEventListener("scroll", updateFollowLatest, { passive: true });
     return () => window.removeEventListener("scroll", updateFollowLatest);
   }, []);
 
   useEffect(() => {
-    if (followLatest.current) bottomRef.current?.scrollIntoView({ block: "end" });
+    const bottom = bottomRef.current;
+    const previousScrollY = followFromScrollY.current;
+    if (!bottom || previousScrollY === null) return;
+
+    // The page may already have moved even if its scroll event is still pending.
+    if (window.scrollY < previousScrollY - FOLLOW_DISTANCE
+      && bottom.getBoundingClientRect().bottom > window.innerHeight + FOLLOW_DISTANCE) {
+      followFromScrollY.current = null;
+      return;
+    }
+
+    bottom.scrollIntoView({ block: "end" });
+    followFromScrollY.current = window.scrollY;
   }, [messages.length, mutation.isPending, streaming.text]);
 
   // Loi that (khong phai tu nguoi dung bam Dung): tra lai noi dung da go,
@@ -116,7 +131,7 @@ export function AssistantPanel({ clusterId }: { clusterId: string }) {
   const handleSend = () => {
     const text = draft.trim();
     if (!text || mutation.isPending) return;
-    followLatest.current = true;
+    followFromScrollY.current = window.scrollY;
     setDraft("");
     setStreaming({ text: "", tool: null });
     pendingTextRef.current = text;

@@ -40,7 +40,8 @@ async function mockIncident(page: Page, replyReady = Promise.resolve()) {
     }
     if (path.endsWith("/conversation/messages")) {
       await replyReady;
-      const reply = { role: "assistant", content: "**Kết luận mới**", created_at: now };
+      const content = ["**Kết luận mới**", ...Array(20).fill("Bằng chứng từ log mới.")].join("\n\n");
+      const reply = { role: "assistant", content, created_at: now };
       const conversation = { cluster_id: clusterId, messages: [...messages, reply] };
       return route.fulfill({
         contentType: "text/event-stream",
@@ -156,9 +157,31 @@ test("a reply completes without pulling the reader away from older messages", as
   await prompt.fill("Hỏi thử");
   await page.getByRole("button", { name: "Gửi câu hỏi" }).click();
   await expect(page.getByRole("button", { name: "Dừng", exact: true })).toBeVisible();
-  await page.evaluate(() => window.scrollTo(0, 0));
+  await expect(prompt).toBeInViewport();
+  await page.evaluate(() => {
+    // The viewport can move before the browser delivers its scroll event.
+    window.addEventListener("scroll", (event) => event.stopImmediatePropagation(), { capture: true, once: true });
+    window.scrollTo(0, 0);
+  });
   await expect.poll(() => page.evaluate(() => window.scrollY)).toBe(0);
   finishReply();
   await expect(page.locator("strong", { hasText: "Kết luận mới" })).toBeVisible();
   await expect.poll(() => page.evaluate(() => window.scrollY)).toBe(0);
+});
+
+test("the chat follows a long reply while the reader stays near the composer", async ({ page }) => {
+  let finishReply!: () => void;
+  const reply = new Promise<void>(resolve => { finishReply = resolve; });
+  await mockIncident(page, reply);
+  await page.goto(`/clusters/${clusterId}`);
+  const prompt = page.getByPlaceholder("Hỏi về nguyên nhân, cách sửa…");
+  await prompt.fill("Hỏi thử");
+  await page.getByRole("button", { name: "Gửi câu hỏi" }).click();
+  await expect(page.getByRole("button", { name: "Dừng", exact: true })).toBeVisible();
+  await expect(prompt).toBeInViewport();
+  const beforeReply = await page.evaluate(() => window.scrollY);
+  finishReply();
+  await expect(prompt).toBeEnabled();
+  await expect(prompt).toBeInViewport();
+  await expect.poll(() => page.evaluate(() => window.scrollY)).toBeGreaterThan(beforeReply);
 });
