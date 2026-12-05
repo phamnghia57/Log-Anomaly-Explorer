@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import Markdown from "react-markdown";
 import { Bot, Loader2, Search, Send, Square, User } from "lucide-react";
 import type { AssistantMessage } from "@/lib/api";
 import { useAssistantConversation, useSendAssistantMessage } from "@/lib/queries";
@@ -11,6 +12,15 @@ const TOOL_LABELS: Record<string, string> = {
   search_related_logs: "Đang tìm log liên quan…",
   list_active_clusters: "Đang kiểm tra các cụm khác đang bất thường…",
 };
+
+function assistantLink(url: string): string | undefined {
+  try {
+    const link = new URL(url);
+    if (link.protocol === "http:" || link.protocol === "https:") return link.href;
+  } catch {
+    return undefined;
+  }
+}
 
 function MessageBubble({ message }: { message: AssistantMessage }) {
   // role=tool: ket qua AI tu tra cuu (xem query-api/src/assistant/tools.py) -
@@ -35,11 +45,17 @@ function MessageBubble({ message }: { message: AssistantMessage }) {
         {isUser ? <User className="h-3.5 w-3.5" /> : <Bot className="h-3.5 w-3.5" />}
       </div>
       <div
-        className={`min-w-0 max-w-[85%] rounded-lg px-3 py-2 text-sm whitespace-pre-wrap [overflow-wrap:anywhere] ${
-          isUser ? "bg-primary text-primary-foreground" : "bg-muted"
+        className={`min-w-0 max-w-[85%] rounded-lg px-3 py-2 text-sm [overflow-wrap:anywhere] ${
+          isUser ? "bg-primary text-primary-foreground whitespace-pre-wrap" : "bg-muted"
         }`}
       >
-        {message.content}
+        {isUser ? message.content : (
+          <div className="space-y-2 [&_a]:underline [&_blockquote]:border-l-2 [&_blockquote]:pl-3 [&_code]:font-mono [&_ol]:list-decimal [&_ol]:pl-5 [&_pre]:rounded-md [&_pre]:bg-background [&_pre]:p-3 [&_pre]:whitespace-pre-wrap [&_ul]:list-disc [&_ul]:pl-5">
+            <Markdown skipHtml disallowedElements={["img"]} urlTransform={assistantLink}>
+              {message.content}
+            </Markdown>
+          </div>
+        )}
       </div>
     </div>
   );
