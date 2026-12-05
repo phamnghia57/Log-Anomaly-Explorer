@@ -5,6 +5,7 @@ import { AppShell } from "@/components/layout/AppShell";
 import { StatCards } from "@/components/dashboard/StatCards";
 import { ClusterViewsSection } from "@/components/dashboard/ClusterViewsSection";
 import { crossFilterClusters } from "@/components/dashboard/facet-filters";
+import { readAutoRefresh, saveAutoRefresh } from "@/components/dashboard/auto-refresh";
 import {
   TimeRangeControl, sinceFromRange, type TimeRangeKey,
 } from "@/components/dashboard/TimeRangeControl";
@@ -20,7 +21,7 @@ export function DashboardPage() {
   const [status, setStatus] = useState<ClusterStatus | "all">("all");
   const [service, setService] = useState<string | "all">("all");
   const [range, setRange] = useState<TimeRangeKey>("24h");
-  const [autoRefreshMs, setAutoRefreshMs] = useState<number | false>(30_000);
+  const [autoRefreshMs, setAutoRefreshMs] = useState(readAutoRefresh);
 
   // QUAN TRONG: khong goi sinceFromRange(range) truc tiep trong than ham render.
   // No doc Date.now() nen moi lan render ra 1 chuoi ISO khac nhau -> queryKey
@@ -56,7 +57,10 @@ export function DashboardPage() {
             range={range}
             onRangeChange={setRange}
             autoRefreshMs={autoRefreshMs}
-            onAutoRefreshChange={setAutoRefreshMs}
+            onAutoRefreshChange={(ms) => {
+              setAutoRefreshMs(ms);
+              saveAutoRefresh(ms);
+            }}
             onRefresh={() => refetch()}
             isFetching={isFetching}
           />
