@@ -42,7 +42,7 @@ export function ClusterDetailPage() {
   const { data: history } = useClusterHistory(id);
 
   return (
-    <AppShell title="Incident View">
+    <AppShell title="Incident View" pageScroll>
       <div className="space-y-6">
         <Button variant="ghost" size="sm" asChild className="-ml-2 gap-1.5">
           <Link to="/">
@@ -171,6 +171,7 @@ export function ClusterDetailPage() {
               </h2>
               <LogTable
                 logs={cluster.logs ?? []}
+                pageScroll
                 onTraceClick={(traceId) => navigate(`/search?trace_id=${encodeURIComponent(traceId)}`)}
               />
 

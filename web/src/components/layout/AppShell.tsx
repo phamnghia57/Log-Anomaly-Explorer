@@ -5,7 +5,11 @@ import { Separator } from "@/components/ui/separator";
 import { AdminMenu } from "@/components/auth/AdminMenu";
 import { ThemeMenu } from "./ThemeMenu";
 
-export function AppShell({ title, children }: { title: ReactNode; children: ReactNode }) {
+export function AppShell({ title, children, pageScroll = false }: {
+  title: ReactNode;
+  children: ReactNode;
+  pageScroll?: boolean;
+}) {
   return (
     <SidebarProvider>
       <AppSidebar />
@@ -19,7 +23,7 @@ export function AppShell({ title, children }: { title: ReactNode; children: Reac
             <AdminMenu />
           </div>
         </header>
-        <div className="min-w-0 flex-1 overflow-auto p-4 sm:p-6">{children}</div>
+        <div className={`min-w-0 flex-1 p-4 sm:p-6 ${pageScroll ? "" : "overflow-auto"}`}>{children}</div>
       </SidebarInset>
     </SidebarProvider>
   );

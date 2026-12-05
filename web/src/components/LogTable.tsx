@@ -1,6 +1,6 @@
 import { type ColumnDef, flexRender, getCoreRowModel, useReactTable } from "@tanstack/react-table";
-import { useVirtualizer } from "@tanstack/react-virtual";
-import { useMemo, useRef, useState } from "react";
+import { useVirtualizer, useWindowVirtualizer } from "@tanstack/react-virtual";
+import { useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { StructuredLog } from "@/lib/api";
 import { formatDateTime } from "@/lib/format";
 import { LevelTag } from "@/components/StatusBadge";
@@ -52,12 +52,16 @@ const columns: ColumnDef<StructuredLog>[] = [
 export function LogTable({
   logs,
   onTraceClick,
+  pageScroll = false,
 }: {
   logs: StructuredLog[];
   onTraceClick?: (traceId: string) => void;
+  pageScroll?: boolean;
 }) {
   const [activeLog, setActiveLog] = useState<StructuredLog | null>(null);
   const parentRef = useRef<HTMLDivElement>(null);
+  const bodyRef = useRef<HTMLTableSectionElement>(null);
+  const [scrollMargin, setScrollMargin] = useState(0);
 
   // Sap xep moi nhat len dau o day (khong phu thuoc thu tu API tra ve) - vi
   // Incident View dien "logs" bang cach tra log_ids (sap theo UUID, khong
@@ -72,12 +76,49 @@ export function LogTable({
   const table = useReactTable({ data: sortedLogs, columns, getCoreRowModel: getCoreRowModel() });
   const rows = table.getRowModel().rows;
 
-  const virtualizer = useVirtualizer({
+  const panelVirtualizer = useVirtualizer({
     count: rows.length,
+    enabled: !pageScroll,
     getScrollElement: () => parentRef.current,
     estimateSize: () => ROW_HEIGHT,
     overscan: 10,
   });
+
+  const windowVirtualizer = useWindowVirtualizer({
+    count: rows.length,
+    enabled: pageScroll,
+    estimateSize: () => ROW_HEIGHT,
+    overscan: 10,
+    scrollMargin,
+    useAnimationFrameWithResizeObserver: true,
+  });
+  const virtualizer = pageScroll ? windowVirtualizer : panelVirtualizer;
+
+  useLayoutEffect(() => {
+    const body = bodyRef.current;
+    const shell = body?.closest("main");
+    if (!pageScroll || !body || !shell) return;
+
+    // Sidebar width and the history chart can move the table without scrolling.
+    let frame: number | undefined;
+    const measure = () => {
+      frame = undefined;
+      setScrollMargin(body.getBoundingClientRect().top + window.scrollY);
+    };
+    const scheduleMeasurement = () => {
+      frame ??= window.requestAnimationFrame(measure);
+    };
+    measure();
+    const observer = new ResizeObserver(scheduleMeasurement);
+    observer.observe(shell);
+    observer.observe(body);
+    window.addEventListener("resize", scheduleMeasurement);
+    return () => {
+      observer.disconnect();
+      window.removeEventListener("resize", scheduleMeasurement);
+      if (frame !== undefined) window.cancelAnimationFrame(frame);
+    };
+  }, [pageScroll, rows.length]);
 
   if (logs.length === 0) {
     return (
@@ -91,9 +132,9 @@ export function LogTable({
 
   return (
     <div className="overflow-hidden rounded-lg border">
-      <div ref={parentRef} className="max-h-[560px] overflow-auto">
+      <div ref={parentRef} className={pageScroll ? "min-w-0" : "max-h-[560px] overflow-auto"}>
         <Table>
-          <TableHeader className="sticky top-0 z-10 bg-background">
+          <TableHeader className={pageScroll ? "bg-background" : "sticky top-0 z-10 bg-background"}>
             {table.getHeaderGroups().map((hg) => (
               <TableRow key={hg.id}>
                 {hg.headers.map((header) => (
@@ -105,7 +146,7 @@ export function LogTable({
               </TableRow>
             ))}
           </TableHeader>
-          <TableBody style={{ height: virtualizer.getTotalSize(), position: "relative", display: "block" }}>
+          <TableBody ref={bodyRef} style={{ height: virtualizer.getTotalSize(), position: "relative", display: "block" }}>
             {virtualItems.map((vRow) => {
               const row = rows[vRow.index];
               return (
@@ -113,12 +154,14 @@ export function LogTable({
                   key={row.id}
                   data-index={vRow.index}
                   ref={virtualizer.measureElement}
-                  style={{ position: "absolute", top: 0, left: 0, width: "100%", transform: `translateY(${vRow.start}px)` }}
+                  style={{ position: "absolute", top: 0, left: 0, width: "100%", transform: `translateY(${vRow.start - (pageScroll ? scrollMargin : 0)}px)` }}
                   className={hasDetail(row.original) ? "cursor-pointer" : ""}
                   onClick={() => hasDetail(row.original) && setActiveLog(row.original)}
                 >
                   {row.getVisibleCells().map((cell) => (
-                    <TableCell key={cell.id}>{flexRender(cell.column.columnDef.cell, cell.getContext())}</TableCell>
+                    <TableCell key={cell.id} className={pageScroll && cell.column.id === "message" ? "max-w-[45vw] whitespace-normal [overflow-wrap:anywhere]" : undefined}>
+                      {flexRender(cell.column.columnDef.cell, cell.getContext())}
+                    </TableCell>
                   ))}
                   <TableCell>
                     <Button
