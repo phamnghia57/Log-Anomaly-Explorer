@@ -1,6 +1,7 @@
 import { type ColumnDef, flexRender, getCoreRowModel, useReactTable } from "@tanstack/react-table";
 import { useVirtualizer, useWindowVirtualizer } from "@tanstack/react-virtual";
 import { useLayoutEffect, useMemo, useRef, useState } from "react";
+import { cn } from "cn";
 import type { StructuredLog } from "@/lib/api";
 import { formatDateTime } from "@/lib/format";
 import { LevelTag } from "@/components/StatusBadge";
@@ -9,6 +10,9 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import { Button } from "@/components/ui/button";
 
 const ROW_HEIGHT = 44;
+
+// Hàng ảo được đặt tuyệt đối nên cần dùng cùng lưới cột với tiêu đề.
+const INCIDENT_LOG_COLUMNS = "grid grid-cols-[10rem_5rem_8rem_minmax(0,1fr)_8rem]";
 
 function hasDetail(log: StructuredLog): boolean {
   return Boolean(log.stack_trace || (log.metadata && Object.keys(log.metadata).length > 0));
@@ -133,16 +137,16 @@ export function LogTable({
   return (
     <div className="overflow-hidden rounded-lg border">
       <div ref={parentRef} className={pageScroll ? "min-w-0" : "max-h-[560px] overflow-auto"}>
-        <Table>
-          <TableHeader className={pageScroll ? "bg-background" : "sticky top-0 z-10 bg-background"}>
+        <Table className={pageScroll ? "grid min-w-[42rem]" : undefined}>
+          <TableHeader className={pageScroll ? "block bg-background" : "sticky top-0 z-10 bg-background"}>
             {table.getHeaderGroups().map((hg) => (
-              <TableRow key={hg.id}>
+              <TableRow key={hg.id} className={pageScroll ? INCIDENT_LOG_COLUMNS : undefined}>
                 {hg.headers.map((header) => (
-                  <TableHead key={header.id}>
+                  <TableHead key={header.id} className={pageScroll ? "flex items-center" : undefined}>
                     {flexRender(header.column.columnDef.header, header.getContext())}
                   </TableHead>
                 ))}
-                <TableHead className="w-32">Trace</TableHead>
+                <TableHead className={pageScroll ? "flex items-center" : "w-32"}>Trace</TableHead>
               </TableRow>
             ))}
           </TableHeader>
@@ -155,11 +159,11 @@ export function LogTable({
                   data-index={vRow.index}
                   ref={virtualizer.measureElement}
                   style={{ position: "absolute", top: 0, left: 0, width: "100%", transform: `translateY(${vRow.start - (pageScroll ? scrollMargin : 0)}px)` }}
-                  className={hasDetail(row.original) ? "cursor-pointer" : ""}
+                  className={cn(pageScroll && INCIDENT_LOG_COLUMNS, hasDetail(row.original) && "cursor-pointer")}
                   onClick={() => hasDetail(row.original) && setActiveLog(row.original)}
                 >
                   {row.getVisibleCells().map((cell) => (
-                    <TableCell key={cell.id} className={pageScroll && cell.column.id === "message" ? "max-w-[45vw] whitespace-normal [overflow-wrap:anywhere]" : undefined}>
+                    <TableCell key={cell.id} className={pageScroll && (cell.column.id === "message" || cell.column.id === "service") ? "whitespace-normal [overflow-wrap:anywhere]" : undefined}>
                       {flexRender(cell.column.columnDef.cell, cell.getContext())}
                     </TableCell>
                   ))}

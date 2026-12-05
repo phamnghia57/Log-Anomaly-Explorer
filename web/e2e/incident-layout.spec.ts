@@ -2,6 +2,7 @@ import { expect, test, type Page } from "@playwright/test";
 
 const clusterId = "layout-fixture";
 const traceId = "0123456789abcdef0123456789abcdef";
+const validationMessage = "Simulated validation failure: required item data is invalid";
 const savedReply = [
   "**Bằng chứng**",
   "",
@@ -25,8 +26,9 @@ async function mockIncident(page: Page, replyReady = Promise.resolve()) {
     { role: "assistant", content: savedReply, created_at: now },
   ];
   const logs = Array.from({ length: 100 }, (_, index) => ({
-    log_id: String(index), service: "demo-web", message: "longLogToken".repeat(35),
+    log_id: String(index), service: "demo-web", message: index === 0 ? validationMessage : "longLogToken".repeat(35),
     timestamp: now, level: "ERROR", trace_id: traceId, span_id: traceId.slice(0, 16),
+    metadata: index === 0 ? { method: "POST" } : undefined,
   }));
   await page.route("**/api/**", async (route) => {
     const path = new URL(route.request().url()).pathname;
@@ -121,6 +123,28 @@ test("Incident View scrolls the page from a virtualized log table to formatted c
     ).length
   )).toBe(0);
   expect(resizeErrors).toEqual([]);
+});
+
+test("incident log messages stay aligned and can open details on narrow screens", async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 760 });
+  await mockIncident(page);
+  await page.goto(`/clusters/${clusterId}`);
+  const message = page.getByRole("cell", { name: new RegExp(validationMessage) });
+  const heading = page.getByRole("columnheader", { name: "Message" });
+  await message.scrollIntoViewIfNeeded();
+  await expect.poll(async () => {
+    const cell = await message.boundingBox();
+    const header = await heading.boundingBox();
+    return cell && header && cell.width > 160
+      && Math.abs(cell.x - header.x) < 1 && Math.abs(cell.width - header.width) < 1;
+  }).toBe(true);
+
+  await page.setViewportSize({ width: 390, height: 760 });
+  await expect.poll(() => pageFitsViewport(page)).toBe(true);
+  const tableScroll = page.locator("[data-slot=table-container]").filter({ has: heading });
+  await expect.poll(() => tableScroll.evaluate(el => el.scrollWidth > el.clientWidth)).toBe(true);
+  await message.click();
+  await expect(page.getByRole("dialog").getByText(validationMessage, { exact: true })).toBeVisible();
 });
 
 test("a reply completes without pulling the reader away from older messages", async ({ page }) => {
