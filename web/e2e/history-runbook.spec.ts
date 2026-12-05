@@ -59,8 +59,8 @@ test("dashboard renders score history and links to the runbook", async ({ page }
   await page.mouse.move(historyBounds.x + historyBounds.width * 0.6, sliderY, { steps: 5 });
   await page.mouse.up();
 
-  // Leave the pointer in the narrow padding just below the track.
-  await page.mouse.move(historyBounds.x + historyBounds.width / 2, historyBounds.y + historyBounds.height - 3);
+  // Exercise the extra space above the track.
+  await page.mouse.move(historyBounds.x + historyBounds.width / 2, historyBounds.y + historyBounds.height - 38);
   const sliderPixels = () => historyCanvas.evaluate((canvas: HTMLCanvasElement) => {
     const height = Math.ceil(30 * canvas.height / canvas.clientHeight);
     const pixels = canvas.getContext("2d")!.getImageData(0, canvas.height - height, canvas.width, height).data;
@@ -71,6 +71,20 @@ test("dashboard renders score history and links to the runbook", async ({ page }
   await page.mouse.wheel(0, 150);
   await expect.poll(sliderPixels).not.toBe(sliderBeforeWheel);
   expect(await detail.evaluate(el => el.scrollTop)).toBe(panelBeforeSliderWheel);
+
+  for (const direction of [1, -1]) {
+    const previousPixels = await sliderPixels();
+    await page.mouse.wheel(0, direction * 1200);
+    await expect.poll(sliderPixels).not.toBe(previousPixels);
+    const scrolledAtEdge = await historyCanvas.evaluate((canvas, deltaY) =>
+      canvas.dispatchEvent(new WheelEvent("wheel", {
+        bubbles: true, cancelable: true, deltaY,
+        clientX: canvas.getBoundingClientRect().left + canvas.clientWidth / 2,
+        clientY: canvas.getBoundingClientRect().bottom - 38,
+      })), direction * 150);
+    expect(scrolledAtEdge).toBe(false);
+    expect(await detail.evaluate(el => el.scrollTop)).toBe(panelBeforeSliderWheel);
+  }
 
   await detail.getByRole("link", { name: "Xem chi tiết đầy đủ" }).click();
   await expect(page).toHaveURL(`/clusters/${cluster.cluster_id}`);

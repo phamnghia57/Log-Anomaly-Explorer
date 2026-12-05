@@ -13,6 +13,7 @@ echarts.use([LineChart, DataZoomComponent, GridComponent, TooltipComponent, Canv
 
 const timeSlider = { id: "history-time-range", left: 44, right: 20, bottom: 6, height: 20 } as const;
 const sliderWheelPadding = 4;
+const sliderWheelTopPadding = 16;
 
 export function ClusterHistoryChart({ points, compact = false }: { points: readonly ClusterHistoryPoint[]; compact?: boolean }) {
   const { resolvedTheme } = useTheme();
@@ -30,7 +31,7 @@ export function ClusterHistoryChart({ points, compact = false }: { points: reado
       if (event.clientX < bounds.left + timeSlider.left - sliderWheelPadding
         || event.clientX > bounds.right - timeSlider.right + sliderWheelPadding
         || distanceFromBottom < timeSlider.bottom - sliderWheelPadding
-        || distanceFromBottom > timeSlider.bottom + timeSlider.height + sliderWheelPadding) return;
+        || distanceFromBottom > timeSlider.bottom + timeSlider.height + sliderWheelTopPadding) return;
 
       const ranges = chart.getOption().dataZoom as { start: number; end: number }[] | undefined;
       const range = ranges?.[0];
@@ -38,12 +39,13 @@ export function ClusterHistoryChart({ points, compact = false }: { points: reado
       if (!range || sliderWidth <= 0) return;
       const width = range.end - range.start;
       const delta = Math.abs(event.deltaX) > Math.abs(event.deltaY) ? event.deltaX : event.deltaY;
+      if (!delta) return;
       const unit = event.deltaMode === WheelEvent.DOM_DELTA_LINE ? 16
         : event.deltaMode === WheelEvent.DOM_DELTA_PAGE ? sliderWidth : 1;
       const start = Math.min(100 - width, Math.max(0, range.start + delta * unit / sliderWidth * width));
-      // Chỉ giữ sự kiện khi khoảng thời gian thực sự dịch được.
-      if (Math.abs(start - range.start) < 0.001) return;
+      // Giữ thao tác cuộn trong vùng slider ngay cả khi khoảng chọn đã chạm mép.
       event.preventDefault();
+      if (Math.abs(start - range.start) < 0.001) return;
       chart.dispatchAction({ type: "dataZoom", dataZoomId: timeSlider.id, start, end: start + width });
     };
     container.addEventListener("wheel", panTimeRange, { passive: false });
