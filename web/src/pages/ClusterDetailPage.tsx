@@ -70,11 +70,11 @@ export function ClusterDetailPage() {
               <CardContent className="px-5">
                 <div className="mb-3 flex flex-wrap items-center gap-3">
                   <ClusterStatusBadge status={cluster.status} />
-                  <span className="font-mono text-xs text-muted-foreground">{cluster.cluster_id}</span>
+                  <span className="min-w-0 [overflow-wrap:anywhere] font-mono text-xs text-muted-foreground">{cluster.cluster_id}</span>
                   <CopyValue value={cluster.cluster_id} label="cluster ID" />
                   <CopyValue value={window.location.href} label="liên kết" />
                 </div>
-                <h2 className="mb-4 break-words font-mono text-lg font-semibold">
+                <h2 className="mb-4 [overflow-wrap:anywhere] font-mono text-lg font-semibold">
                   {cluster.signature || "(không có signature)"}
                 </h2>
 
