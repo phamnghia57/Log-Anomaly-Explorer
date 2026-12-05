@@ -1,0 +1,140 @@
+import { expect, test, type Page } from "@playwright/test";
+
+const clusterId = "layout-fixture";
+const traceId = "0123456789abcdef0123456789abcdef";
+const savedReply = [
+  "**Bằng chứng**",
+  "",
+  "- Log thứ nhất",
+  "",
+  "```text",
+  "RuntimeError: lỗi mô phỏng",
+  "```",
+  "",
+  "[Trace an toàn](https://example.com/trace)",
+  "[Liên kết bị chặn](javascript:void(0))",
+  "<img src='https://example.com/ignored.png'>",
+  "",
+  ...Array.from({ length: 35 }, () => "Nội dung cho phép đọc lại tin nhắn cũ."),
+].join("\n");
+
+async function mockIncident(page: Page, replyReady = Promise.resolve()) {
+  const now = new Date().toISOString();
+  const messages = [
+    { role: "user", content: "**văn bản người dùng**", created_at: now },
+    { role: "assistant", content: savedReply, created_at: now },
+  ];
+  const logs = Array.from({ length: 100 }, (_, index) => ({
+    log_id: String(index), service: "demo-web", message: "longLogToken".repeat(35),
+    timestamp: now, level: "ERROR", trace_id: traceId, span_id: traceId.slice(0, 16),
+  }));
+  await page.route("**/api/**", async (route) => {
+    const path = new URL(route.request().url()).pathname;
+    if (path === "/api/auth/refresh") {
+      return route.fulfill({ json: {
+        token: "layout-test", session_id: "layout-session",
+        expires_at: new Date(Date.now() + 3_600_000).toISOString(),
+      } });
+    }
+    if (path.endsWith("/conversation/messages")) {
+      await replyReady;
+      const reply = { role: "assistant", content: "**Kết luận mới**", created_at: now };
+      const conversation = { cluster_id: clusterId, messages: [...messages, reply] };
+      return route.fulfill({
+        contentType: "text/event-stream",
+        body: `data: ${JSON.stringify({ delta: reply.content })}\n\ndata: ${JSON.stringify({ conversation })}\n\n`,
+      });
+    }
+    if (path.endsWith("/conversation")) return route.fulfill({ json: { cluster_id: clusterId, messages } });
+    if (path.endsWith("/history")) return route.fulfill({ json: { cluster_id: clusterId, points: [] } });
+    if (path === `/api/clusters/${clusterId}`) {
+      return route.fulfill({ json: {
+        cluster_id: clusterId, status: "anomalous", service: "demo-web",
+        signature: "LongIncidentPattern".repeat(22), score: 9, log_ids: logs.map(log => log.log_id),
+        first_seen: now, last_seen: now, trace_ids: [traceId], logs, logs_total: 150,
+      } });
+    }
+    return route.fulfill({ json: {} });
+  });
+}
+
+async function pageFitsViewport(page: Page) {
+  return page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth + 1);
+}
+
+test("sidebar fits and logo stays centered as Incident View changes width", async ({ page }) => {
+  await page.setViewportSize({ width: 1050, height: 720 });
+  await mockIncident(page);
+  await page.goto(`/clusters/${clusterId}`);
+  await expect(page.getByRole("heading", { name: "Log trong cụm", exact: false })).toBeVisible();
+  const toggle = page.getByRole("button", { name: "Toggle Sidebar" });
+  const sidebar = page.locator("[data-slot=sidebar]");
+  for (const state of ["collapsed", "expanded", "collapsed"]) {
+    await toggle.click();
+    await expect(sidebar).toHaveAttribute("data-state", state);
+    await expect.poll(() => pageFitsViewport(page)).toBe(true);
+  }
+  await expect.poll(() => sidebar.evaluate(element => {
+    const rail = element.querySelector("[data-slot=sidebar-container]")!.getBoundingClientRect();
+    const logo = element.querySelector("[data-slot=sidebar-header] span")!.getBoundingClientRect();
+    return Math.abs((rail.left + rail.right) / 2 - (logo.left + logo.right) / 2);
+  })).toBeLessThanOrEqual(1);
+
+  await page.setViewportSize({ width: 390, height: 760 });
+  await toggle.click();
+  const mobileSidebar = page.getByRole("dialog", { name: "Sidebar" });
+  await expect(mobileSidebar).toBeVisible();
+  await expect.poll(() => mobileSidebar.evaluate(element => element.contains(document.activeElement))).toBe(true);
+  await mobileSidebar.press("Escape");
+  await expect(mobileSidebar).toBeHidden();
+  await expect.poll(() => pageFitsViewport(page)).toBe(true);
+});
+
+test("Incident View scrolls the page from a virtualized log table to formatted chat", async ({ page }) => {
+  const resizeErrors: string[] = [];
+  page.on("pageerror", error => {
+    if (error.message.includes("ResizeObserver loop")) resizeErrors.push(error.message);
+  });
+  await mockIncident(page);
+  await page.goto(`/clusters/${clusterId}`);
+  const header = page.locator("main header");
+  const prompt = page.getByPlaceholder("Hỏi về nguyên nhân, cách sửa…");
+  await expect(page.getByRole("heading", { name: "Điều tra với AI Assistant" })).toBeAttached();
+  expect(await page.evaluate(() => window.scrollY)).toBe(0);
+  await page.getByRole("heading", { name: /Log trong cụm/ }).scrollIntoViewIfNeeded();
+  await expect(page.locator("tbody tr").first()).toBeVisible();
+  expect(await page.locator("tbody tr").count()).toBeLessThan(100);
+  await expect(page.getByRole("button", { name: /Tải thêm 50 log/ })).toBeAttached();
+
+  await prompt.scrollIntoViewIfNeeded();
+  await expect.poll(async () => Math.abs((await header.boundingBox())?.y ?? 100)).toBeLessThanOrEqual(1);
+  await expect(prompt).toBeInViewport();
+  await expect(page.locator("strong", { hasText: "Bằng chứng" })).toBeVisible();
+  await expect(page.locator("pre code", { hasText: "RuntimeError: lỗi mô phỏng" })).toBeVisible();
+  await expect(page.getByText("**văn bản người dùng**", { exact: true })).toBeVisible();
+  await expect(page.getByRole("link", { name: "Trace an toàn" })).toHaveAttribute("href", "https://example.com/trace");
+  await expect(page.locator('a[href^="javascript:"], img[src$="ignored.png"], [data-slot=scroll-area]')).toHaveCount(0);
+  expect(await page.locator("main").evaluate(main =>
+    [...main.querySelectorAll("*")].filter(element =>
+      /^(auto|scroll)$/.test(getComputedStyle(element).overflowY)
+      && element.scrollHeight - element.clientHeight > 2
+    ).length
+  )).toBe(0);
+  expect(resizeErrors).toEqual([]);
+});
+
+test("a reply completes without pulling the reader away from older messages", async ({ page }) => {
+  let finishReply!: () => void;
+  const reply = new Promise<void>(resolve => { finishReply = resolve; });
+  await mockIncident(page, reply);
+  await page.goto(`/clusters/${clusterId}`);
+  const prompt = page.getByPlaceholder("Hỏi về nguyên nhân, cách sửa…");
+  await prompt.fill("Hỏi thử");
+  await page.getByRole("button", { name: "Gửi câu hỏi" }).click();
+  await expect(page.getByRole("button", { name: "Dừng", exact: true })).toBeVisible();
+  await page.evaluate(() => window.scrollTo(0, 0));
+  await expect.poll(() => page.evaluate(() => window.scrollY)).toBe(0);
+  finishReply();
+  await expect(page.locator("strong", { hasText: "Kết luận mới" })).toBeVisible();
+  await expect.poll(() => page.evaluate(() => window.scrollY)).toBe(0);
+});

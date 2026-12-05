@@ -1,10 +1,10 @@
 import { useEffect, useRef, useState } from "react";
+import Markdown from "react-markdown";
 import { Bot, Loader2, Search, Send, Square, User } from "lucide-react";
 import type { AssistantMessage } from "@/lib/api";
 import { useAssistantConversation, useSendAssistantMessage } from "@/lib/queries";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { ScrollArea } from "@/components/ui/scroll-area";
 import { Skeleton } from "@/components/ui/skeleton";
 
 const TOOL_LABELS: Record<string, string> = {
@@ -12,6 +12,15 @@ const TOOL_LABELS: Record<string, string> = {
   search_related_logs: "Đang tìm log liên quan…",
   list_active_clusters: "Đang kiểm tra các cụm khác đang bất thường…",
 };
+
+function assistantLink(url: string): string | undefined {
+  try {
+    const link = new URL(url);
+    if (link.protocol === "http:" || link.protocol === "https:") return link.href;
+  } catch {
+    return undefined;
+  }
+}
 
 function MessageBubble({ message }: { message: AssistantMessage }) {
   // role=tool: ket qua AI tu tra cuu (xem query-api/src/assistant/tools.py) -
@@ -36,11 +45,17 @@ function MessageBubble({ message }: { message: AssistantMessage }) {
         {isUser ? <User className="h-3.5 w-3.5" /> : <Bot className="h-3.5 w-3.5" />}
       </div>
       <div
-        className={`max-w-[85%] rounded-lg px-3 py-2 text-sm whitespace-pre-wrap ${
-          isUser ? "bg-primary text-primary-foreground" : "bg-muted"
+        className={`min-w-0 max-w-[85%] rounded-lg px-3 py-2 text-sm [overflow-wrap:anywhere] ${
+          isUser ? "bg-primary text-primary-foreground whitespace-pre-wrap" : "bg-muted"
         }`}
       >
-        {message.content}
+        {isUser ? message.content : (
+          <div className="space-y-2 [&_a]:underline [&_blockquote]:border-l-2 [&_blockquote]:pl-3 [&_code]:font-mono [&_ol]:list-decimal [&_ol]:pl-5 [&_pre]:rounded-md [&_pre]:bg-background [&_pre]:p-3 [&_pre]:whitespace-pre-wrap [&_ul]:list-disc [&_ul]:pl-5">
+            <Markdown skipHtml disallowedElements={["img"]} urlTransform={assistantLink}>
+              {message.content}
+            </Markdown>
+          </div>
+        )}
       </div>
     </div>
   );
@@ -65,6 +80,7 @@ export function AssistantPanel({ clusterId }: { clusterId: string }) {
     }));
   });
   const bottomRef = useRef<HTMLDivElement>(null);
+  const followLatest = useRef(false);
   // AbortController cho nut "Dung": cho phep nguoi dung huy cau hoi dang cho
   // (vd. model dong reasoning suy luan qua lau) de hoi lai cau khac, thay vi
   // phai cho den khi request cu tu ket thuc.
@@ -75,7 +91,16 @@ export function AssistantPanel({ clusterId }: { clusterId: string }) {
   const isAbortError = mutation.error instanceof DOMException && mutation.error.name === "AbortError";
 
   useEffect(() => {
-    bottomRef.current?.scrollIntoView({ behavior: "smooth" });
+    const updateFollowLatest = () => {
+      const bottom = bottomRef.current?.getBoundingClientRect().bottom;
+      followLatest.current = bottom !== undefined && bottom <= window.innerHeight + 80;
+    };
+    window.addEventListener("scroll", updateFollowLatest, { passive: true });
+    return () => window.removeEventListener("scroll", updateFollowLatest);
+  }, []);
+
+  useEffect(() => {
+    if (followLatest.current) bottomRef.current?.scrollIntoView({ block: "end" });
   }, [messages.length, mutation.isPending, streaming.text]);
 
   // Loi that (khong phai tu nguoi dung bam Dung): tra lai noi dung da go,
@@ -91,6 +116,7 @@ export function AssistantPanel({ clusterId }: { clusterId: string }) {
   const handleSend = () => {
     const text = draft.trim();
     if (!text || mutation.isPending) return;
+    followLatest.current = true;
     setDraft("");
     setStreaming({ text: "", tool: null });
     pendingTextRef.current = text;
@@ -106,7 +132,7 @@ export function AssistantPanel({ clusterId }: { clusterId: string }) {
   };
 
   return (
-    <div className="flex h-[28rem] flex-col rounded-xl border bg-card">
+    <div ref={bottomRef} className="flex min-w-0 flex-col rounded-xl border bg-card">
       <div className="border-b px-4 py-2.5">
         <h2 className="flex items-center gap-1.5 text-sm font-semibold text-muted-foreground">
           <Bot className="h-4 w-4" />
@@ -114,7 +140,7 @@ export function AssistantPanel({ clusterId }: { clusterId: string }) {
         </h2>
       </div>
 
-      <ScrollArea className="flex-1 px-4">
+      <div className="min-w-0 px-4">
         {isLoading && <Skeleton className="my-3 h-16" />}
 
         {isError && (
@@ -176,11 +202,11 @@ export function AssistantPanel({ clusterId }: { clusterId: string }) {
           </div>
         )}
 
-        <div ref={bottomRef} />
-      </ScrollArea>
+      </div>
 
       <div className="flex items-center gap-2 border-t p-3">
         <Input
+          className="min-w-0 flex-1"
           value={draft}
           onChange={(event) => setDraft(event.target.value)}
           onKeyDown={(event) => {
