@@ -16,6 +16,10 @@ const SearchAggregationsChart = lazy(() =>
   })),
 );
 
+function uniqueSuggestions(values: readonly (string | null | undefined)[]) {
+  return [...new Set(values.map((value) => value?.trim()).filter((value): value is string => Boolean(value)))];
+}
+
 export function SearchPage() {
   const [urlParams, setUrlParams] = useSearchParams();
   const traceIdFromUrl = urlParams.get("trace_id") ?? undefined;
@@ -27,8 +31,17 @@ export function SearchPage() {
     if ((params.trace_id || undefined) !== traceIdFromUrl) setParams({ trace_id: traceIdFromUrl });
   }
 
-  const { data, isFetching, isError, error } = useSearchLogs(params);
-  const { data: aggregates, isError: aggregatesError } = useSearchAggregations(params, Boolean(data));
+  // The datetime-local field and saved searches store browser-local time.
+  const from = params.from ? new Date(params.from) : null;
+  const queryParams = from && Number.isFinite(from.getTime()) ? { ...params, from: from.toISOString() } : params;
+  const { data, isFetching, isError, error } = useSearchLogs(queryParams);
+  const { data: aggregates, isError: aggregatesError } = useSearchAggregations(queryParams, Boolean(data));
+  const logs = data?.results ?? [];
+  const suggestions = {
+    service: uniqueSuggestions([...(aggregates?.services.map(({ key }) => key) ?? []), ...logs.map((log) => log.service)]),
+    trace_id: uniqueSuggestions(logs.map((log) => log.trace_id)),
+    q: uniqueSuggestions(logs.map((log) => log.message.split(/\r?\n/, 1)[0].slice(0, 160))),
+  };
 
   const runSearch = (values: SearchFormValues) => {
     setParams(values);
@@ -40,7 +53,7 @@ export function SearchPage() {
       <div className="space-y-6">
         <div className="rounded-xl border bg-card p-4">
           <SavedSearch params={params} onLoad={runSearch} />
-          <SearchForm key={JSON.stringify(params)} defaultValues={params} onSubmit={runSearch} />
+          <SearchForm key={JSON.stringify(params)} defaultValues={params} onSubmit={runSearch} suggestions={suggestions} />
         </div>
 
         {isError && (
