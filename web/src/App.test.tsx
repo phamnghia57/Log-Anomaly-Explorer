@@ -10,6 +10,13 @@ import App from "./App";
 
 const session = () => ({ token: "test-admin-token", session_id: "test-session", expires_at: new Date(Date.now() + 3_600_000).toISOString() });
 
+function emptyApiResponse(url: string) {
+  const path = new URL(url, "http://test").pathname;
+  if (path.endsWith("/search")) return Response.json({ total: 0, results: [] });
+  if (path.endsWith("/search/aggregations")) return Response.json({ histogram: [], levels: [], services: [] });
+  return Response.json({ total: 0, clusters: [] });
+}
+
 function LocationProbe() {
   const location = useLocation();
   return <div data-testid="location">{JSON.stringify({
@@ -51,7 +58,7 @@ describe("frontend authentication integration", () => {
     vi.stubGlobal("matchMedia", vi.fn(() => ({
       matches: false, addEventListener: vi.fn(), removeEventListener: vi.fn(),
     })));
-    fetchMock.mockImplementation(() => Promise.resolve(new Response(JSON.stringify({ total: 0, clusters: [] }))));
+    fetchMock.mockImplementation(async (url: string) => emptyApiResponse(url));
   });
 
   afterEach(() => {
@@ -93,6 +100,7 @@ describe("frontend authentication integration", () => {
     expect(screen.getByRole("link", { name: "Runbook/Docs" })).toHaveAttribute("target", "_blank");
     await user.click(screen.getByRole("link", { name: "Search log" }));
     expect(await screen.findByRole("heading", { name: "Search log" })).toBeVisible();
+    expect(await screen.findByText("0 kết quả")).toBeVisible();
     await user.click(screen.getByRole("link", { name: "Dashboard" }));
     expect(await screen.findByRole("heading", { name: "Dashboard" })).toBeVisible();
   });
@@ -167,18 +175,18 @@ describe("frontend authentication integration", () => {
   it("returns to login when automatic refresh is rejected at access expiry", async () => {
     vi.useFakeTimers();
     saveSession({ ...session(), token: "short-test-token", expires_at: new Date(Date.now() + 2_000).toISOString() });
+    fetchMock.mockImplementation(async (url: string) => url.endsWith("/auth/refresh")
+      ? new Response(null, { status: 401 }) : emptyApiResponse(url));
     renderApp("/search");
     cachePrivateState();
     expect(screen.getByRole("heading", { name: "Search log" })).toBeVisible();
 
-    fetchMock.mockResolvedValueOnce(new Response(null, { status: 401 }));
     await act(async () => { await vi.advanceTimersByTimeAsync(2_000); });
 
     expect(screen.getByRole("heading", { name: "Đăng nhập quản trị" })).toBeVisible();
     expect(screen.getByRole("status")).toHaveTextContent(SESSION_EXPIRED_MESSAGE);
     expectEmptyCache();
-    expect(fetchMock).toHaveBeenCalledTimes(1);
-    expect(fetchMock.mock.calls[0][0]).toContain("/auth/refresh");
+    expect(fetchMock.mock.calls.filter(([url]) => url.endsWith("/auth/refresh"))).toHaveLength(1);
   });
 
   it("waits for refresh before fetching with an expired access token", async () => {
@@ -249,7 +257,6 @@ describe("frontend authentication integration", () => {
   it("keeps a valid logged-in admin out of /login without making a loop", async () => {
     saveSession(session());
     renderApp("/login", { from: "/search?trace_id=abc" });
-    fetchMock.mockResolvedValue(new Response(JSON.stringify({ total: 0, results: [] })));
 
     expect(await screen.findByRole("heading", { name: "Search log" })).toBeVisible();
     expect(screen.queryByRole("heading", { name: "Đăng nhập quản trị" })).not.toBeInTheDocument();
