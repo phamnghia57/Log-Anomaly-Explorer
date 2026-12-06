@@ -454,6 +454,53 @@ for (const view of ["card", "table"]) {
   });
 }
 
+test("distinguishes the zero baseline from recorded score history in Table", async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.emulateMedia({ colorScheme: "dark" });
+  const { histories, clusters } = await mockDashboard(page, 4);
+  for (const [cluster, signature, score, count, status] of [
+    [clusters[0], "simulated validation failure", 60, 61, "alerted"],
+    [clusters[1], "sample log at zero score", 0, 1, "normal"],
+    [clusters[2], "simulated runtime failure", 57.93, 58, "alerted"],
+    [clusters[3], "simulated connection failure", 12, 12, "anomalous"],
+    [clusters[4], "simulated downstream timeout", 16.25, 45, "alerted"],
+  ] as const) {
+    Object.assign(cluster, { signature, score, logs_total: count, status });
+  }
+  for (const [id, score] of [["c1", 60], ["c2", 0]] as const) {
+    histories.set(id, [{ cluster_id: id, score, status: score ? "alerted" : "normal", recorded_at: clusters[0].last_seen }]);
+  }
+  histories.set("c3", [2.9, 57.93].map((score, index) => ({
+    cluster_id: "c3", score, status: index ? "alerted" : "anomalous",
+    recorded_at: index ? clusters[2].last_seen : clusters[2].first_seen,
+  })));
+  histories.set("c5", [15.9, 16.25].map((score, index) => ({
+    cluster_id: "c5", score, status: "alerted",
+    recorded_at: index ? clusters[4].last_seen : clusters[4].first_seen,
+  })));
+  await page.goto("/?view=table");
+  await turnOffAutoRefresh(page);
+  const table = page.getByRole("table", { name: "Bảng cụm bất thường" });
+  const trend = (index: number) => table.getByRole("row").filter({
+    has: page.getByRole("button", { name: `Mở cụm ${clusters[index - 1].signature}`, exact: true }),
+  }).getByRole("cell").nth(5);
+
+  await trend(1).scrollIntoViewIfNeeded();
+  const positive = trend(1).getByRole("img", { name: /^1 lần đo: score 60\.00/ });
+  await expect(positive).toBeVisible();
+  await expect(positive.getByText("0", { exact: true })).toBeVisible();
+  await expect(positive.locator("span[style*='height']")).toHaveCSS("height", "20px");
+  const zero = trend(2).getByRole("img", { name: /^1 lần đo: score 0\.00/ });
+  await expect(zero.locator("span[style*='height']")).toHaveCSS("height", "0px");
+  await expect(trend(3).getByRole("img", { name: "Anomaly score history" })).toBeVisible();
+  const current = trend(4).getByRole("img", { name: /^Score hiện tại 12\.00\. Chưa có điểm lịch sử/ });
+  await expect(current).toBeVisible();
+  await expect(current.getByText("0", { exact: true })).toBeVisible();
+  await expect(current.locator("span[style*='height']")).toHaveCSS("height", "4px");
+
+  await expect(page.locator("html")).toHaveClass(/dark/);
+});
+
 test("loads Table history when the trend column enters the horizontal viewport", async ({ page }) => {
   await page.clock.install();
   await page.setViewportSize({ width: 390, height: 844 });
