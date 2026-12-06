@@ -501,6 +501,27 @@ test("distinguishes the zero baseline from recorded score history in Table", asy
   await expect(page.locator("html")).toHaveClass(/dark/);
 });
 
+test("restores Table trends from cache after switching to any other view", async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  const { historyRequests } = await mockDashboard(page, 3);
+  await page.goto("/?view=table");
+  await turnOffAutoRefresh(page);
+  const table = page.getByRole("table", { name: "Bảng cụm bất thường" });
+  const trend = table.getByRole("row").filter({
+    has: page.getByRole("button", { name: "Mở cụm Pattern 1", exact: true }),
+  }).getByRole("img", { name: "Anomaly score history" });
+  await table.scrollIntoViewIfNeeded();
+  await expect(trend).toBeVisible();
+  for (const view of ["Card", "Heatmap", "Radar"]) {
+    const tab = page.getByRole("tab", { name: view, exact: true });
+    await tab.click();
+    await expect(tab).toHaveAttribute("aria-selected", "true");
+    await page.getByRole("tab", { name: "Table", exact: true }).click();
+    await expect(trend).toBeVisible();
+  }
+  expect(historyRequests.get("c1")).toBe(1);
+});
+
 test("loads Table history when the trend column enters the horizontal viewport", async ({ page }) => {
   await page.clock.install();
   await page.setViewportSize({ width: 390, height: 844 });

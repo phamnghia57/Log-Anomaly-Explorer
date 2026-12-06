@@ -13,10 +13,8 @@ export function useVisibleHistoryIds(section: RefObject<HTMLElement | null>, vie
     if (isLoading || !clusters.length || (view !== "card" && view !== "table")
         || typeof IntersectionObserver === "undefined") return;
 
-    const targets = section.current?.querySelectorAll<HTMLElement>(
-      '[role="tabpanel"][data-state="active"] [data-cluster-history-id]',
-    );
-    if (!targets?.length) return;
+    const root = section.current;
+    if (!root) return;
 
     const ids = new Set<string>();
     let observing = true;
@@ -32,9 +30,24 @@ export function useVisibleHistoryIds(section: RefObject<HTMLElement | null>, vie
       setVisible((current) => current.view === view && next.length === current.ids.length
         && next.every((id, index) => id === current.ids[index]) ? current : { view, ids: next });
     });
-    targets.forEach((target) => observer.observe(target));
+    const observeTargets = () => {
+      const targets = root.querySelectorAll<HTMLElement>(
+        '[role="tabpanel"][data-state="active"] [data-cluster-history-id]',
+      );
+      targets.forEach((target) => observer.observe(target));
+      return targets.length > 0;
+    };
+
+    // The active tab can be committed before its content has mounted.
+    const mountObserver = new MutationObserver(() => {
+      if (observeTargets()) mountObserver.disconnect();
+    });
+    if (!observeTargets()) mountObserver.observe(root, {
+      childList: true, subtree: true, attributes: true, attributeFilter: ["data-state"],
+    });
     return () => {
       observing = false;
+      mountObserver.disconnect();
       observer.disconnect();
     };
   }, [section, view, clusters, isLoading]);
