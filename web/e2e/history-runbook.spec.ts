@@ -41,6 +41,51 @@ test("dashboard renders score history and links to the runbook", async ({ page }
   await page.mouse.click(chartBounds!.x + chartBounds!.width / 2, chartBounds!.y + chartBounds!.height / 2);
   const detail = page.getByRole("dialog", { name: "Chi tiết cụm" });
   await expect(detail.getByRole("heading", { name: "Xu hướng anomaly score" })).toBeVisible();
+  await page.setViewportSize({ width: 1280, height: 530 });
+  await expect.poll(() => detail.evaluate(el => el.scrollHeight - el.clientHeight)).toBeGreaterThan(100);
+  await detail.locator("canvas").hover({ position: { x: 160, y: 100 } });
+  const scrollBeforeWheel = await detail.evaluate(el => el.scrollTop);
+  await page.mouse.wheel(0, 110);
+  await expect.poll(() => detail.evaluate(el => el.scrollTop), { timeout: 2500 })
+    .toBeGreaterThan(scrollBeforeWheel);
+
+  const historyCanvas = detail.locator("canvas");
+  await historyCanvas.evaluate(canvas => canvas.scrollIntoView({ block: "end" }));
+  const historyBounds = (await historyCanvas.boundingBox())!;
+  const sliderY = historyBounds.y + historyBounds.height - 16;
+  const startDrag = historyBounds.x + historyBounds.width - 20;
+  await page.mouse.move(startDrag, sliderY);
+  await page.mouse.down();
+  await page.mouse.move(historyBounds.x + historyBounds.width * 0.6, sliderY, { steps: 5 });
+  await page.mouse.up();
+
+  // Exercise the extra space above the track.
+  await page.mouse.move(historyBounds.x + historyBounds.width / 2, historyBounds.y + historyBounds.height - 38);
+  const sliderPixels = () => historyCanvas.evaluate((canvas: HTMLCanvasElement) => {
+    const height = Math.ceil(30 * canvas.height / canvas.clientHeight);
+    const pixels = canvas.getContext("2d")!.getImageData(0, canvas.height - height, canvas.width, height).data;
+    return pixels.reduce((hash, value) => Math.imul(hash ^ value, 16777619), 2166136261);
+  });
+  const sliderBeforeWheel = await sliderPixels();
+  const panelBeforeSliderWheel = await detail.evaluate(el => el.scrollTop);
+  await page.mouse.wheel(0, 150);
+  await expect.poll(sliderPixels).not.toBe(sliderBeforeWheel);
+  expect(await detail.evaluate(el => el.scrollTop)).toBe(panelBeforeSliderWheel);
+
+  for (const direction of [1, -1]) {
+    const previousPixels = await sliderPixels();
+    await page.mouse.wheel(0, direction * 1200);
+    await expect.poll(sliderPixels).not.toBe(previousPixels);
+    const scrolledAtEdge = await historyCanvas.evaluate((canvas, deltaY) =>
+      canvas.dispatchEvent(new WheelEvent("wheel", {
+        bubbles: true, cancelable: true, deltaY,
+        clientX: canvas.getBoundingClientRect().left + canvas.clientWidth / 2,
+        clientY: canvas.getBoundingClientRect().bottom - 38,
+      })), direction * 150);
+    expect(scrolledAtEdge).toBe(false);
+    expect(await detail.evaluate(el => el.scrollTop)).toBe(panelBeforeSliderWheel);
+  }
+
   await detail.getByRole("link", { name: "Xem chi tiết đầy đủ" }).click();
   await expect(page).toHaveURL(`/clusters/${cluster.cluster_id}`);
   await expect(page.getByRole("heading", { name: "Incident View", exact: true })).toBeVisible();

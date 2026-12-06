@@ -52,6 +52,36 @@ async function turnOffAutoRefresh(page: Page) {
   await page.getByRole("option", { name: "Tự làm mới: Tắt", exact: true }).click();
 }
 
+test("remembers auto-refresh and refreshes the cluster list on demand", async ({ page }) => {
+  await page.clock.install();
+  const { requests, clusters } = await mockDashboard(page, 2);
+  await page.goto("/");
+  const autoRefresh = page.getByRole("combobox", { name: "Tự động làm mới" });
+  const refreshNow = page.getByRole("button", { name: "Làm mới ngay" });
+  await expect(autoRefresh).toHaveText("Tự làm mới: 30 giây");
+  await turnOffAutoRefresh(page);
+  await page.getByRole("tab", { name: "Table" }).click();
+  await expect(autoRefresh).toHaveText("Tự làm mới: Tắt");
+
+  await page.getByRole("link", { name: "Search log", exact: true }).click();
+  await expect(page).toHaveURL(/\/search/);
+  await page.getByRole("link", { name: "Dashboard", exact: true }).click();
+  await expect(autoRefresh).toHaveText("Tự làm mới: Tắt");
+  await page.reload();
+  await expect(autoRefresh).toHaveText("Tự làm mới: Tắt");
+  await expect(page.getByRole("button", { name: /^Mở cụm Pattern 1/ })).toBeVisible();
+  await expect(refreshNow).toBeEnabled();
+
+  const listBeforeRefresh = requests.list;
+  await page.clock.fastForward(31_000);
+  expect(requests.list).toBe(listBeforeRefresh);
+  clusters[0].signature = "Updated by manual refresh";
+  await refreshNow.click();
+  await expect(page.getByRole("button", { name: /^Mở cụm Updated by manual refresh/ })).toBeVisible();
+  expect(requests.list).toBe(listBeforeRefresh + 1);
+  await expect(autoRefresh).toHaveText("Tự làm mới: Tắt");
+});
+
 test("switches all views and reuses the same cluster preview history", async ({ page }) => {
   await page.clock.setFixedTime(new Date());
   const { requests, historyRequests } = await mockDashboard(page);

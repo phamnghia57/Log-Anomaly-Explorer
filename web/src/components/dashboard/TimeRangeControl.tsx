@@ -1,5 +1,6 @@
 import { RefreshCw } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { AUTO_REFRESH_OPTIONS, DEFAULT_AUTO_REFRESH } from "./auto-refresh";
 import {
   Select, SelectContent, SelectItem, SelectTrigger, SelectValue,
 } from "@/components/ui/select";
@@ -18,13 +19,6 @@ export function sinceFromRange(range: TimeRangeKey): string {
   return new Date(Date.now() - TIME_RANGES[range].seconds * 1000).toISOString();
 }
 
-const AUTO_REFRESH_OPTIONS: { value: string; label: string; ms: number | false }[] = [
-  { value: "off", label: "Tắt", ms: false },
-  { value: "10s", label: "10 giây", ms: 10_000 },
-  { value: "30s", label: "30 giây", ms: 30_000 },
-  { value: "1m", label: "1 phút", ms: 60_000 },
-];
-
 export function TimeRangeControl({
   range, onRangeChange, autoRefreshMs, onAutoRefreshChange, onRefresh, isFetching,
 }: {
@@ -35,7 +29,7 @@ export function TimeRangeControl({
   onRefresh: () => void;
   isFetching: boolean;
 }) {
-  const current = AUTO_REFRESH_OPTIONS.find((o) => o.ms === autoRefreshMs) ?? AUTO_REFRESH_OPTIONS[2];
+  const current = AUTO_REFRESH_OPTIONS.find((o) => o.ms === autoRefreshMs) ?? DEFAULT_AUTO_REFRESH;
 
   return (
     <div className="flex flex-wrap items-center gap-2">

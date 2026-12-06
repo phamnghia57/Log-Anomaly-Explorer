@@ -1,4 +1,4 @@
-import { useMemo } from "react";
+import { useEffect, useMemo, useRef } from "react";
 import * as echarts from "echarts/core";
 import { LineChart } from "echarts/charts";
 import { DataZoomComponent, GridComponent, TooltipComponent } from "echarts/components";
@@ -11,8 +11,47 @@ import { formatDateTime } from "@/lib/format";
 
 echarts.use([LineChart, DataZoomComponent, GridComponent, TooltipComponent, CanvasRenderer]);
 
+const timeSlider = { id: "history-time-range", left: 44, right: 20, bottom: 6, height: 20 } as const;
+const sliderWheelPadding = 4;
+const sliderWheelTopPadding = 16;
+
 export function ClusterHistoryChart({ points, compact = false }: { points: readonly ClusterHistoryPoint[]; compact?: boolean }) {
   const { resolvedTheme } = useTheme();
+  const chartRef = useRef<ReactEChartsCore>(null);
+  const containerRef = useRef<HTMLDivElement>(null);
+  const hasPoints = points.length > 0;
+  useEffect(() => {
+    const container = containerRef.current;
+    if (compact || !hasPoints || !container) return;
+    const panTimeRange = (event: WheelEvent) => {
+      const chart = chartRef.current?.getEchartsInstance();
+      if (!chart || event.ctrlKey) return;
+      const bounds = chart.getDom().getBoundingClientRect();
+      const distanceFromBottom = bounds.bottom - event.clientY;
+      if (event.clientX < bounds.left + timeSlider.left - sliderWheelPadding
+        || event.clientX > bounds.right - timeSlider.right + sliderWheelPadding
+        || distanceFromBottom < timeSlider.bottom - sliderWheelPadding
+        || distanceFromBottom > timeSlider.bottom + timeSlider.height + sliderWheelTopPadding) return;
+
+      const ranges = chart.getOption().dataZoom as { start: number; end: number }[] | undefined;
+      const range = ranges?.[0];
+      const sliderWidth = bounds.width - timeSlider.left - timeSlider.right;
+      if (!range || sliderWidth <= 0) return;
+      const width = range.end - range.start;
+      const delta = Math.abs(event.deltaX) > Math.abs(event.deltaY) ? event.deltaX : event.deltaY;
+      if (!delta) return;
+      const unit = event.deltaMode === WheelEvent.DOM_DELTA_LINE ? 16
+        : event.deltaMode === WheelEvent.DOM_DELTA_PAGE ? sliderWidth : 1;
+      const start = Math.min(100 - width, Math.max(0, range.start + delta * unit / sliderWidth * width));
+      // Giữ thao tác cuộn trong vùng slider ngay cả khi khoảng chọn đã chạm mép.
+      event.preventDefault();
+      if (Math.abs(start - range.start) < 0.001) return;
+      chart.dispatchAction({ type: "dataZoom", dataZoomId: timeSlider.id, start, end: start + width });
+    };
+    container.addEventListener("wheel", panTimeRange, { passive: false });
+    return () => container.removeEventListener("wheel", panTimeRange);
+  }, [compact, hasPoints]);
+
   const chartTheme = getChartTheme(resolvedTheme);
   const option = useMemo(() => {
     const { axis, colors, surface, tooltip, zoom } = chartTheme;
@@ -33,9 +72,9 @@ export function ClusterHistoryChart({ points, compact = false }: { points: reado
       xAxis: { ...axis, show: !compact, type: "time", boundaryGap: ["3%", "3%"], splitNumber: compact ? 3 : 7,
         axisLabel: { ...axis.axisLabel, hideOverlap: true }, splitLine: { show: false } },
       yAxis: { ...axis, show: !compact, type: "value", min: 0, scale: true, splitNumber: 4 },
+      // Dùng thanh zoom để biểu đồ không chặn thao tác cuộn trang hoặc panel.
       dataZoom: compact ? [] : [
-        { type: "inside", filterMode: "none", zoomOnMouseWheel: "ctrl" },
-        { type: "slider", filterMode: "none", bottom: 6, height: 20, ...zoom, showDetail: false },
+        { ...zoom, ...timeSlider, type: "slider", filterMode: "none", showDetail: false },
       ],
       series: [{ name: "Anomaly score", type: "line", smooth: false, connectNulls: false, silent: compact,
         data: sorted.map((p) => [p.recorded_at, p.score, p.status]),
@@ -49,9 +88,9 @@ export function ClusterHistoryChart({ points, compact = false }: { points: reado
       }],
     };
   }, [points, compact, chartTheme]);
-  if (!points.length) return null;
-  return <div className="min-w-0" role="img" aria-label="Anomaly score history">
-    <ReactEChartsCore echarts={echarts} option={option} style={{ height: compact ? 40 : 360, width: "100%" }} />
-    {!compact && <p className="mt-1 flex items-center gap-2 text-[10px] text-muted-foreground"><span className="inline-block h-0.5 w-4" style={{ backgroundColor: chartTheme.colors.line }} />Anomaly score<span className="ml-auto">Kéo thanh để phóng to thời gian</span></p>}
+  if (!hasPoints) return null;
+  return <div ref={containerRef} className="min-w-0" role="img" aria-label="Anomaly score history">
+    <ReactEChartsCore ref={chartRef} echarts={echarts} option={option} style={{ height: compact ? 40 : 360, width: "100%" }} />
+    {!compact && <p className="mt-1 flex items-center gap-2 text-[10px] text-muted-foreground"><span className="inline-block h-0.5 w-4" style={{ backgroundColor: chartTheme.colors.line }} />Anomaly score<span className="ml-auto text-right">Kéo thanh để phóng to thời gian · Lăn trên thanh để dịch</span></p>}
   </div>;
 }
