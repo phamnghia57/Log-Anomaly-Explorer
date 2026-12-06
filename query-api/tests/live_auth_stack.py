@@ -10,7 +10,7 @@ from unittest.mock import patch
 
 from opensearchpy import OpenSearch
 from starlette.datastructures import State
-from ingestion.src.storage import OpenSearchLogStore
+from ingestion.src.storage import LOG_MAPPING, OpenSearchLogStore
 from clustering.src.storage import OpenSearchStore
 from clustering.src.incidents import IncidentRepository
 
@@ -57,6 +57,10 @@ def live_auth_stack(url, username, password, secret, *, index_prefix=None):
                 }},
             })
             clusters.ensure_ready()
+            client.indices.create(index=names["logs"], body={
+                "settings": {"number_of_shards": 1, "number_of_replicas": 0},
+                "mappings": LOG_MAPPING,
+            })
             client.index(index=names["logs"], id="auth-test-log", body=log, refresh=True)
             client.index(index=names["clusters"], id=cluster["cluster_id"], body=cluster, refresh=True)
             client.index(index=names["history"], id="point-1", body={"cluster_id": cluster["cluster_id"],
