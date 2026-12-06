@@ -82,11 +82,10 @@ export function useUpdateIncident(clusterId: string) {
   });
 }
 
-export function useSearchLogs(params: SearchParams, enabled: boolean) {
+export function useSearchLogs(params: SearchParams) {
   return useQuery({
     queryKey: ["search", params],
     queryFn: ({ signal }) => searchLogs(params, signal),
-    enabled,
   });
 }
 
