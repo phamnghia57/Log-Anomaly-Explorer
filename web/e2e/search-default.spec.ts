@@ -7,6 +7,7 @@ test("opens Search log with recent results and applies and clears a trace deep l
     timestamp: now, service: "demo-web", level: "INFO", message: "Recent checkout log",
     trace_id: traceId, span_id: traceId.slice(0, 16),
   };
+  const logs = [log, ...Array.from({ length: 24 }, (_, index) => ({ ...log, message: `Recent request ${index}` }))];
   const requests: URLSearchParams[] = [];
 
   await page.route("**/api/auth/refresh", route => route.fulfill({ json: {
@@ -20,7 +21,8 @@ test("opens Search log with recent results and applies and clears a trace deep l
   await page.route(/\/api\/search(?:\?.*)?$/, route => {
     const filters = new URL(route.request().url()).searchParams;
     requests.push(filters);
-    return route.fulfill({ json: { total: 1, results: [log] } });
+    const results = filters.has("trace_id") ? [log] : logs;
+    return route.fulfill({ json: { total: results.length, results } });
   });
 
   await page.goto("/");
@@ -31,7 +33,8 @@ test("opens Search log with recent results and applies and clears a trace deep l
   // Leaving both bounds unset uses the Query API's last-24-hours default.
   expect([...requests[0]]).toEqual([]);
 
-  await page.getByRole("button", { name: traceId.slice(0, 12) }).click();
+  const latestRow = page.getByRole("row").filter({ hasText: log.message });
+  await latestRow.getByRole("button", { name: traceId.slice(0, 12) }).click();
   await expect(page).toHaveURL(`/search?trace_id=${traceId}`);
   await expect(page.getByLabel("Trace ID")).toHaveValue(traceId);
   await expect.poll(() => requests.some(filters => filters.get("trace_id") === traceId)).toBe(true);
@@ -40,4 +43,8 @@ test("opens Search log with recent results and applies and clears a trace deep l
   await expect(page).toHaveURL(/\/search$/);
   await expect(page.getByLabel("Trace ID")).toHaveValue("");
   await expect(page.getByText(log.message, { exact: true })).toBeVisible();
+
+  await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
+  await expect.poll(() => page.evaluate(() => window.scrollY)).toBeGreaterThan(0);
+  await expect.poll(async () => (await page.locator("main header").boundingBox())?.y).toBe(0);
 });

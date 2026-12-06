@@ -451,6 +451,10 @@ for (const view of ["card", "table"]) {
     await expect.poll(() => historyRequests.get("c100")).toBe(2);
     expect(historyRequests.get("c1")).toBe(1);
     expect(historyRequests.has("c50")).toBe(false);
+
+    await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
+    await expect.poll(() => page.evaluate(() => window.scrollY)).toBeGreaterThan(0);
+    await expect.poll(async () => (await page.locator("main header").boundingBox())?.y).toBe(0);
   });
 }
 
