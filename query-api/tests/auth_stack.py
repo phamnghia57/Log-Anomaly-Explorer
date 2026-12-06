@@ -53,6 +53,10 @@ def auth_stack(*, username="integration-admin", password=None, secret=None):
             if any(fnmatchcase(index_name, p) for p in patterns)
         ]
 
+        if "aggs" in body:
+            # Auth tests exercise request handling, not OpenSearch bucket calculations.
+            return {"aggregations": {name: {"buckets": []} for name in body["aggs"]}}
+
         return {
             "hits": {
                 "total": {"value": len(hits)},

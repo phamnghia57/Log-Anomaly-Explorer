@@ -147,6 +147,8 @@ npx vercel --prod       # deploy production
 Hoặc qua dashboard: Vercel → **Add New Project** → import repo GitHub này → **Root Directory**
 đặt thành `web` (bắt buộc, vì đây là monorepo nhiều thư mục) → Vercel tự nhận diện Vite, không
 cần cấu hình build command/output (mặc định `npm run build` → thư mục `dist/`).
+Giữ bật **Include source files outside of the Root Directory** để build đọc được
+`docs/task/runbook.md` cho mục Runbook/Docs trong web.
 
 **Bắt buộc** trên Vercel: `VITE_API_BASE_URL=/api`, `API_PROXY_TARGET=https://<backend-origin>`.
 Proxy target phải là HTTPS origin không có path/credentials; cấu hình được đọc lúc build,

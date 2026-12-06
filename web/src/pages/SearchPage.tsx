@@ -1,4 +1,4 @@
-import { Suspense, lazy, useEffect, useState } from "react";
+import { Suspense, lazy, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 import type { SearchParams } from "@/lib/api";
 import { useSearchLogs, useSearchAggregations } from "@/lib/queries";
@@ -16,26 +16,35 @@ const SearchAggregationsChart = lazy(() =>
   })),
 );
 
+function uniqueSuggestions(values: readonly (string | null | undefined)[]) {
+  return [...new Set(values.map((value) => value?.trim()).filter((value): value is string => Boolean(value)))];
+}
+
 export function SearchPage() {
   const [urlParams, setUrlParams] = useSearchParams();
   const traceIdFromUrl = urlParams.get("trace_id") ?? undefined;
 
   const [params, setParams] = useState<SearchParams>({ trace_id: traceIdFromUrl });
-  const [hasSearched, setHasSearched] = useState(Boolean(traceIdFromUrl));
+  const [previousTraceId, setPreviousTraceId] = useState(traceIdFromUrl);
+  if (traceIdFromUrl !== previousTraceId) {
+    setPreviousTraceId(traceIdFromUrl);
+    if ((params.trace_id || undefined) !== traceIdFromUrl) setParams({ trace_id: traceIdFromUrl });
+  }
 
-  useEffect(() => {
-    if (traceIdFromUrl) {
-      setParams((previous) => previous.trace_id === traceIdFromUrl ? previous : { trace_id: traceIdFromUrl });
-      setHasSearched(true);
-    }
-  }, [traceIdFromUrl]);
-
-  const { data, isFetching, isError, error } = useSearchLogs(params, hasSearched);
-  const { data: aggregates, isError: aggregatesError } = useSearchAggregations(params, hasSearched && Boolean(data));
+  // The datetime-local field and saved searches store browser-local time.
+  const from = params.from ? new Date(params.from) : null;
+  const queryParams = from && Number.isFinite(from.getTime()) ? { ...params, from: from.toISOString() } : params;
+  const { data, isFetching, isError, error } = useSearchLogs(queryParams);
+  const { data: aggregates, isError: aggregatesError } = useSearchAggregations(queryParams, Boolean(data));
+  const logs = data?.results ?? [];
+  const suggestions = {
+    service: uniqueSuggestions([...(aggregates?.services.map(({ key }) => key) ?? []), ...logs.map((log) => log.service)]),
+    trace_id: uniqueSuggestions(logs.map((log) => log.trace_id)),
+    q: uniqueSuggestions(logs.map((log) => log.message.split(/\r?\n/, 1)[0].slice(0, 160))),
+  };
 
   const runSearch = (values: SearchFormValues) => {
     setParams(values);
-    setHasSearched(true);
     setUrlParams(values.trace_id ? { trace_id: values.trace_id } : {});
   };
 
@@ -43,12 +52,8 @@ export function SearchPage() {
     <AppShell title="Search log">
       <div className="space-y-6">
         <div className="rounded-xl border bg-card p-4">
-          {/* key = traceIdFromUrl: remount form de dong bo lai input khi trace_id
-              tren URL doi (vd. bam trace trong ket qua search ngay tren trang nay) -
-              react-hook-form chi ap dung defaultValues luc mount, khong tu dong
-              cap nhat khi props doi neu khong co key. */}
           <SavedSearch params={params} onLoad={runSearch} />
-          <SearchForm key={JSON.stringify(params)} defaultValues={{ ...params, trace_id: traceIdFromUrl ?? params.trace_id }} onSubmit={runSearch} />
+          <SearchForm key={JSON.stringify(params)} defaultValues={params} onSubmit={runSearch} suggestions={suggestions} />
         </div>
 
         {isError && (
@@ -65,7 +70,7 @@ export function SearchPage() {
           </div>
         )}
 
-        {aggregates && hasSearched && (
+        {aggregates && (
           <section className="rounded-xl border bg-card p-4" aria-label="Phân bố log theo thời gian">
             <h2 className="mb-3 text-sm font-semibold">Phân bố log theo thời gian</h2>
             <Suspense fallback={<Skeleton className="h-[280px] w-full" />}>
@@ -97,7 +102,7 @@ export function SearchPage() {
             </div>
           </section>
         )}
-        {aggregatesError && hasSearched && (
+        {aggregatesError && (
           <p role="alert" className="text-sm text-destructive">Không tải được histogram/facets.</p>
         )}
 
@@ -109,11 +114,6 @@ export function SearchPage() {
           </>
         )}
 
-        {!hasSearched && !isFetching && (
-          <div className="rounded-lg border border-dashed p-10 text-center text-sm text-muted-foreground">
-            Nhập điều kiện rồi bấm Tìm kiếm — mặc định không có từ khoá sẽ trả về log 24h gần nhất.
-          </div>
-        )}
       </div>
     </AppShell>
   );

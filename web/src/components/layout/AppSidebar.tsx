@@ -1,5 +1,7 @@
 import { BookOpen, Activity, LayoutDashboard, Search, HeartPulse } from "lucide-react";
+import { useRef, useState } from "react";
 import { NavLink } from "react-router-dom";
+import { RunbookDialog } from "./RunbookDialog";
 import {
   Sidebar,
   SidebarContent,
@@ -19,48 +21,60 @@ const NAV_ITEMS = [
 ];
 
 export function AppSidebar() {
+  const [runbookOpen, setRunbookOpen] = useState(false);
+  const runbookOpener = useRef<HTMLButtonElement>(null);
   return (
-    <Sidebar collapsible="icon">
-      <SidebarHeader className="group-data-[collapsible=icon]:px-0">
-        <div className="flex items-center gap-2 px-2 py-1.5 group-data-[collapsible=icon]:justify-center group-data-[collapsible=icon]:gap-0 group-data-[collapsible=icon]:px-0">
-          <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-primary text-primary-foreground">
-            <Activity className="h-4 w-4" />
-          </span>
-          <div className="min-w-0 leading-tight group-data-[collapsible=icon]:hidden">
-            <p className="truncate text-sm font-semibold">Log Anomaly Explorer</p>
-            <p className="truncate text-xs text-muted-foreground">AI-06 · SE2026-T04</p>
+    <>
+      <Sidebar collapsible="icon">
+        <SidebarHeader className="group-data-[collapsible=icon]:px-0">
+          <div className="flex items-center gap-2 px-2 py-1.5 group-data-[collapsible=icon]:justify-center group-data-[collapsible=icon]:gap-0 group-data-[collapsible=icon]:px-0">
+            <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-primary text-primary-foreground">
+              <Activity className="h-4 w-4" />
+            </span>
+            <div className="min-w-0 leading-tight group-data-[collapsible=icon]:hidden">
+              <p className="truncate text-sm font-semibold">Log Anomaly Explorer</p>
+              <p className="truncate text-xs text-muted-foreground">AI-06 · SE2026-T04</p>
+            </div>
           </div>
-        </div>
-      </SidebarHeader>
-      <SidebarContent>
-        <SidebarGroup>
-          <SidebarGroupLabel>Điều hướng</SidebarGroupLabel>
-          <SidebarGroupContent>
-            <SidebarMenu>
-              {NAV_ITEMS.map((item) => (
-                <SidebarMenuItem key={item.to}>
-                  <NavLink to={item.to} end={item.end}>
-                    {({ isActive }) => (
-                      <SidebarMenuButton isActive={isActive} tooltip={item.label}>
-                        <item.icon />
-                        <span>{item.label}</span>
-                      </SidebarMenuButton>
-                    )}
-                  </NavLink>
-                </SidebarMenuItem>
-              ))}
-              <SidebarMenuItem>
-                <SidebarMenuButton asChild tooltip="Runbook/Docs">
-                  <a href="https://github.com/phamnghia57/Log-Anomaly-Explorer/blob/main/docs/task/runbook.md" target="_blank" rel="noopener noreferrer">
+        </SidebarHeader>
+        <SidebarContent>
+          <SidebarGroup>
+            <SidebarGroupLabel>Điều hướng</SidebarGroupLabel>
+            <SidebarGroupContent>
+              <SidebarMenu>
+                {NAV_ITEMS.map((item) => (
+                  <SidebarMenuItem key={item.to}>
+                    <NavLink to={item.to} end={item.end}>
+                      {({ isActive }) => (
+                        <SidebarMenuButton isActive={isActive} tooltip={item.label}>
+                          <item.icon />
+                          <span>{item.label}</span>
+                        </SidebarMenuButton>
+                      )}
+                    </NavLink>
+                  </SidebarMenuItem>
+                ))}
+                <SidebarMenuItem>
+                  <SidebarMenuButton
+                    type="button"
+                    aria-haspopup="dialog"
+                    tooltip="Runbook/Docs"
+                    onClick={(event) => {
+                      runbookOpener.current = event.currentTarget;
+                      setRunbookOpen(true);
+                    }}
+                  >
                     <BookOpen />
                     <span>Runbook/Docs</span>
-                  </a>
-                </SidebarMenuButton>
-              </SidebarMenuItem>
-            </SidebarMenu>
-          </SidebarGroupContent>
-        </SidebarGroup>
-      </SidebarContent>
-    </Sidebar>
+                  </SidebarMenuButton>
+                </SidebarMenuItem>
+              </SidebarMenu>
+            </SidebarGroupContent>
+          </SidebarGroup>
+        </SidebarContent>
+      </Sidebar>
+      <RunbookDialog open={runbookOpen} onOpenChange={setRunbookOpen}
+        restoreFocus={() => runbookOpener.current?.focus({ preventScroll: true })} />
+    </>
   );
 }

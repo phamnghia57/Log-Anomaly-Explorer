@@ -1,7 +1,7 @@
 import { expect, test, type Page } from "@playwright/test";
 
 const STORAGE_KEY = "log-anomaly-explorer.auth";
-const paths = ["/search", "/clusters", "/clusters/auth-test-cluster", "/clusters/auth-test-cluster/history"];
+const paths = ["/search", "/search/aggregations", "/clusters", "/clusters/auth-test-cluster", "/clusters/auth-test-cluster/history"];
 
 async function login(page: Page, destination = "/search") {
   await page.goto(destination);
@@ -24,7 +24,10 @@ test("login uses HttpOnly cookie through proxy; logout revokes copied access", a
   expect(await page.evaluate(() => document.cookie)).not.toContain("lae_refresh");
   expect(await page.evaluate((key) => localStorage.getItem(key), STORAGE_KEY)).toBeNull();
   const headers = { Authorization: `Bearer ${access.token}` };
-  for (const path of paths) expect((await context.request.get(`/api${path}`, { headers })).status()).toBe(200);
+  for (const path of paths) {
+    const response = await context.request.get(`/api${path}`, { headers });
+    expect(response.status(), `GET /api${path}`).toBe(200);
+  }
   await page.getByRole("button", { name: "Menu quản trị" }).click();
   await page.getByRole("menuitem", { name: "Đăng xuất", exact: true }).click();
   await expect(page).toHaveURL("/login");

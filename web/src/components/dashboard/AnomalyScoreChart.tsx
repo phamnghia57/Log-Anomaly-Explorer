@@ -21,6 +21,7 @@ export function AnomalyScoreChart({ clusters }: { clusters: ClusterRecord[] }) {
   const navigate = useNavigate();
   const { resolvedTheme } = useTheme();
   const { axis, colors, tooltip } = getChartTheme(resolvedTheme);
+  const alertedBarColor = resolvedTheme === "dark" ? colors.alerted : "#FB2C36";
 
   const sorted = useMemo(
     () => [...clusters].sort((a, b) => b.score - a.score).slice(0, 10),
@@ -61,7 +62,10 @@ export function AnomalyScoreChart({ clusters }: { clusters: ClusterRecord[] }) {
           signature: c.signature || c.cluster_id,
           status: c.status,
           clusterId: c.cluster_id,
-          itemStyle: { color: colors[c.status], borderRadius: [0, 4, 4, 0] },
+          itemStyle: {
+            color: c.status === "alerted" ? alertedBarColor : colors[c.status],
+            borderRadius: [0, 4, 4, 0],
+          },
         })),
         barMaxWidth: 18,
       },

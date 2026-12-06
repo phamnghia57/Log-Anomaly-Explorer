@@ -1,8 +1,11 @@
 import { zodResolver } from "@hookform/resolvers/zod";
-import { useForm } from "react-hook-form";
+import { Controller, useForm } from "react-hook-form";
 import { z } from "zod";
-import { Search } from "lucide-react";
+import { format } from "date-fns";
+import { ChevronDown, Search } from "lucide-react";
+import { SearchSuggestionInput } from "@/components/SearchSuggestionInput";
 import { Button } from "@/components/ui/button";
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import type { LogLevel } from "@/lib/api";
@@ -17,31 +20,58 @@ const searchSchema = z.object({
 
 export type SearchFormValues = z.infer<typeof searchSchema>;
 
+type SuggestionField = "service" | "trace_id" | "q";
+type SearchSuggestions = Record<SuggestionField, readonly string[]>;
+
+const timePresets = [
+  { label: "15 phút qua", minutes: 15 },
+  { label: "1 giờ qua", minutes: 60 },
+  { label: "24 giờ qua", minutes: 1440 },
+];
+
 export function SearchForm({
   defaultValues,
   onSubmit,
+  suggestions,
 }: {
   defaultValues?: Partial<SearchFormValues>;
   onSubmit: (values: SearchFormValues) => void;
+  suggestions: SearchSuggestions;
 }) {
   const form = useForm<SearchFormValues>({
     resolver: zodResolver(searchSchema),
     defaultValues: { service: "", trace_id: "", level: "", q: "", from: "", ...defaultValues },
   });
 
+  function suggestionField(name: SuggestionField, label: string, placeholder: string, className?: string) {
+    return (
+      <div className="space-y-1.5">
+        <Label id={`${name}-label`} htmlFor={name}>{label}</Label>
+        <Controller
+          control={form.control}
+          name={name}
+          render={({ field }) => (
+            <SearchSuggestionInput
+              {...field}
+              id={name}
+              value={field.value ?? ""}
+              placeholder={placeholder}
+              className={className}
+              suggestions={suggestions[name]}
+            />
+          )}
+        />
+      </div>
+    );
+  }
+
   return (
     <form
       onSubmit={form.handleSubmit(onSubmit)}
       className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-6 xl:items-end"
     >
-      <div className="space-y-1.5">
-        <Label htmlFor="service">Service</Label>
-        <Input id="service" placeholder="vd. demo-web" {...form.register("service")} />
-      </div>
-      <div className="space-y-1.5">
-        <Label htmlFor="trace_id">Trace ID</Label>
-        <Input id="trace_id" placeholder="trace_id" className="font-mono" {...form.register("trace_id")} />
-      </div>
+      {suggestionField("service", "Service", "Chọn hoặc nhập service")}
+      {suggestionField("trace_id", "Trace ID", "Chọn hoặc nhập Trace ID", "font-mono")}
       <div className="space-y-1.5">
         <Label htmlFor="level">Level</Label>
         <select
@@ -56,12 +86,31 @@ export function SearchForm({
           ))}
         </select>
       </div>
+      {suggestionField("q", "Từ khoá", "Chọn hoặc nhập từ khoá")}
       <div className="space-y-1.5">
-        <Label htmlFor="q">Từ khoá</Label>
-        <Input id="q" placeholder="trong message" {...form.register("q")} />
-      </div>
-      <div className="space-y-1.5">
-        <Label htmlFor="from">Từ thời điểm</Label>
+        <div className="flex flex-wrap items-center justify-between gap-x-1">
+          <Label htmlFor="from">Từ thời điểm</Label>
+          <DropdownMenu>
+            <DropdownMenuTrigger asChild>
+              <Button type="button" variant="ghost" size="xs" aria-label="Chọn nhanh thời gian">
+                Chọn nhanh <ChevronDown />
+              </Button>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="end">
+              {timePresets.map(({ label, minutes }) => (
+                <DropdownMenuItem key={minutes} onSelect={() => {
+                  const from = format(new Date(Date.now() - minutes * 60_000), "yyyy-MM-dd'T'HH:mm");
+                  form.setValue("from", from, { shouldDirty: true });
+                }}>
+                  {label}
+                </DropdownMenuItem>
+              ))}
+              <DropdownMenuItem onSelect={() => form.setValue("from", "", { shouldDirty: true })}>
+                Xóa mốc thời gian
+              </DropdownMenuItem>
+            </DropdownMenuContent>
+          </DropdownMenu>
+        </div>
         <Input id="from" type="datetime-local" {...form.register("from")} />
       </div>
       <Button type="submit" className="gap-2">
