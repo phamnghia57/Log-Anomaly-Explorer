@@ -1,7 +1,7 @@
 import { BookOpen, Activity, LayoutDashboard, Search, HeartPulse } from "lucide-react";
 import { useRef, useState } from "react";
 import { NavLink } from "react-router-dom";
-import { RunbookSheet } from "./RunbookSheet";
+import { RunbookDialog } from "./RunbookDialog";
 import {
   Sidebar,
   SidebarContent,
@@ -73,7 +73,7 @@ export function AppSidebar() {
           </SidebarGroup>
         </SidebarContent>
       </Sidebar>
-      <RunbookSheet open={runbookOpen} onOpenChange={setRunbookOpen}
+      <RunbookDialog open={runbookOpen} onOpenChange={setRunbookOpen}
         restoreFocus={() => runbookOpener.current?.focus({ preventScroll: true })} />
     </>
   );

@@ -33,6 +33,13 @@ test("dashboard renders score history and opens the runbook without navigating a
   await docs.click();
   const runbook = page.getByRole("dialog", { name: "Runbook/Docs" });
   await expect(runbook.getByRole("heading", { name: "Khi nhận được Alert" })).toBeVisible();
+  await expect.poll(async () => {
+    const box = await runbook.boundingBox();
+    const viewport = page.viewportSize();
+    return Boolean(box && viewport && box.x > 0 && box.y > 0
+      && Math.abs(2 * box.x + box.width - viewport.width) <= 1
+      && Math.abs(2 * box.y + box.height - viewport.height) <= 1);
+  }).toBe(true);
   expect(runbookRequests.length).toBeGreaterThan(0);
   await expect(runbook.getByRole("table").first()).toBeVisible();
   const source = runbook.getByRole("link", { name: "Mở trên GitHub" });
@@ -124,7 +131,7 @@ test("opens a full-width runbook from the mobile sidebar and restores focus on c
   await docs.click();
   const runbook = page.getByRole("dialog", { name: "Runbook/Docs" });
   await expect(runbook.getByRole("heading", { name: "Khi nhận được Alert" })).toBeVisible();
-  expect((await runbook.boundingBox())?.width).toBe(width);
+  await expect.poll(() => runbook.boundingBox()).toMatchObject({ x: 0, y: 0, width, height: 740 });
   await runbook.getByRole("heading", { name: "Liên hệ", exact: true }).scrollIntoViewIfNeeded();
   const close = runbook.getByRole("button", { name: "Đóng Runbook" });
   await expect(close).toBeInViewport();
