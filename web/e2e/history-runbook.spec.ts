@@ -1,6 +1,6 @@
 import { expect, test } from "@playwright/test";
 
-test("dashboard renders score history and links to the runbook", async ({ page }, testInfo) => {
+test("dashboard renders score history and opens the runbook without navigating away", async ({ page }, testInfo) => {
   const now = new Date().toISOString();
   const cluster = {
     cluster_id: "local-history-check", signature: "downstream connection failed",
@@ -13,6 +13,10 @@ test("dashboard renders score history and links to the runbook", async ({ page }
   }));
   const errors: string[] = [];
   page.on("pageerror", (error) => errors.push(error.message));
+  const runbookRequests: string[] = [];
+  page.on("request", (request) => {
+    if (/RunbookContent|runbook\.md\?raw/i.test(request.url())) runbookRequests.push(request.url());
+  });
   await page.route("**/auth/refresh", (route) => route.fulfill({ json: {
     token: "local-browser-test", session_id: "test-session", expires_at: new Date(Date.now() + 3_600_000).toISOString(),
   } }));
@@ -22,11 +26,24 @@ test("dashboard renders score history and links to the runbook", async ({ page }
       : path.endsWith(cluster.cluster_id) ? cluster : { total: 1, clusters: [cluster] };
     await route.fulfill({ json, headers: { "Access-Control-Allow-Origin": "*" } });
   });
-  await page.goto("/");
+  await page.goto("/?view=card");
   await expect(page.getByRole("heading", { name: "Dashboard", exact: true })).toBeVisible({ timeout: 15_000 });
-  const docs = page.getByRole("link", { name: "Runbook/Docs" });
-  await expect(docs).toHaveAttribute("href", "https://github.com/phamnghia57/Log-Anomaly-Explorer/blob/main/docs/task/runbook.md");
-  await expect(docs).toHaveAttribute("target", "_blank");
+  const docs = page.getByRole("button", { name: "Runbook/Docs" });
+  expect(runbookRequests).toHaveLength(0);
+  await docs.click();
+  const runbook = page.getByRole("dialog", { name: "Runbook/Docs" });
+  await expect(runbook.getByRole("heading", { name: "Khi nhận được Alert" })).toBeVisible();
+  expect(runbookRequests.length).toBeGreaterThan(0);
+  await expect(runbook.getByRole("table").first()).toBeVisible();
+  const source = runbook.getByRole("link", { name: "Mở trên GitHub" });
+  await expect(source).toHaveAttribute("href", "https://github.com/phamnghia57/Log-Anomaly-Explorer/blob/main/docs/task/runbook.md");
+  await expect(source).toHaveAttribute("target", "_blank");
+  await expect(runbook.getByRole("link", { name: /evidence và hướng dẫn kiểm thử/ }))
+    .toHaveAttribute("href", "https://github.com/phamnghia57/Log-Anomaly-Explorer/blob/main/docs/evidence/10-jaeger-badger/README.md");
+  await page.keyboard.press("Escape");
+  await expect(runbook).toBeHidden();
+  await expect(docs).toBeFocused();
+  await expect(page).toHaveURL("/?view=card");
   const clusterButton = page.getByRole("button", { name: `Mở cụm ${cluster.signature}` });
   const card = clusterButton.locator("..");
   await expect(card).toContainText(cluster.signature);
@@ -95,4 +112,23 @@ test("dashboard renders score history and links to the runbook", async ({ page }
   await expect(page.getByText("Kéo thanh để phóng to thời gian")).toBeVisible();
   await page.screenshot({ path: testInfo.outputPath("incident-history.png"), fullPage: true });
   expect(errors).toEqual([]);
+});
+
+test("opens a full-width runbook from the mobile sidebar and restores focus on close", async ({ page }) => {
+  const width = 390;
+  await page.setViewportSize({ width, height: 740 });
+  await page.goto("/system-status");
+  await page.getByRole("button", { name: "Toggle Sidebar" }).click();
+  const sidebar = page.getByRole("dialog", { name: "Sidebar" });
+  const docs = sidebar.getByRole("button", { name: "Runbook/Docs" });
+  await docs.click();
+  const runbook = page.getByRole("dialog", { name: "Runbook/Docs" });
+  await expect(runbook.getByRole("heading", { name: "Khi nhận được Alert" })).toBeVisible();
+  expect((await runbook.boundingBox())?.width).toBe(width);
+  await runbook.getByRole("heading", { name: "Liên hệ", exact: true }).scrollIntoViewIfNeeded();
+  const close = runbook.getByRole("button", { name: "Đóng Runbook" });
+  await expect(close).toBeInViewport();
+  await close.click();
+  await expect(runbook).toBeHidden();
+  await expect(docs).toBeFocused();
 });
