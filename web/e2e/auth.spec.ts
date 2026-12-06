@@ -2,7 +2,10 @@ import { expect, test } from "@playwright/test";
 
 const STORAGE_KEY = "log-anomaly-explorer.auth";
 test.beforeEach(async ({ context }) => {
-  await context.route("**/search/aggregations?*", (route) => route.fulfill({
+  await context.route(/\/api\/search(?:\?.*)?$/, (route) => route.fulfill({
+    json: { total: 0, results: [] },
+  }));
+  await context.route(/\/api\/search\/aggregations(?:\?.*)?$/, (route) => route.fulfill({
     json: { histogram: [], levels: [], services: [] },
   }));
   await context.route("**/auth/refresh", (route) => route.fulfill({ status: 401, json: { detail: "Unauthorized" } }));
@@ -15,8 +18,7 @@ test("deep link returns after login, navigation works, and logout blocks history
   const current = session();
   let searches = 0;
   await page.route("**/auth/login", (route) => route.fulfill({ json: current, headers: cors }));
-  await page.route("**/search?*", (route) => {
-    if (route.request().isNavigationRequest()) return route.continue();
+  await page.route(/\/api\/search(?:\?.*)?$/, (route) => {
     searches++;
     expect(route.request().headers().authorization).toBe(`Bearer ${current.token}`);
     return route.fulfill({ json: { total: 0, results: [] }, headers: cors });

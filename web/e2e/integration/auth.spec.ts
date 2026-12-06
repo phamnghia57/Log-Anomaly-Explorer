@@ -1,7 +1,7 @@
 import { expect, test, type Page } from "@playwright/test";
 
 const STORAGE_KEY = "log-anomaly-explorer.auth";
-const paths = ["/search", "/clusters", "/clusters/auth-test-cluster", "/clusters/auth-test-cluster/history"];
+const paths = ["/search", "/search/aggregations", "/clusters", "/clusters/auth-test-cluster", "/clusters/auth-test-cluster/history"];
 
 async function login(page: Page, destination = "/search") {
   await page.goto(destination);

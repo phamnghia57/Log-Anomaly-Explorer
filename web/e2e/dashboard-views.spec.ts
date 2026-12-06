@@ -55,6 +55,12 @@ async function turnOffAutoRefresh(page: Page) {
 test("remembers auto-refresh and refreshes the cluster list on demand", async ({ page }) => {
   await page.clock.install();
   const { requests, clusters } = await mockDashboard(page, 2);
+  await page.route(/\/api\/search(?:\?.*)?$/, (route) => route.fulfill({
+    json: { total: 0, results: [] },
+  }));
+  await page.route(/\/api\/search\/aggregations(?:\?.*)?$/, (route) => route.fulfill({
+    json: { histogram: [], levels: [], services: [] },
+  }));
   await page.goto("/");
   const autoRefresh = page.getByRole("combobox", { name: "Tự động làm mới" });
   const refreshNow = page.getByRole("button", { name: "Làm mới ngay" });
