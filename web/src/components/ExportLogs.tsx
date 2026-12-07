@@ -14,7 +14,7 @@ export function ExportLogs({ logs, total }: { logs: StructuredLog[]; total: numb
     <div className="flex flex-wrap items-center gap-3 text-sm">
       <button
         type="button"
-        className="rounded-md border px-3 py-1 hover:bg-accent"
+        className="rounded-md border px-3 py-1 hover:bg-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-50"
         disabled={!logs.length}
         onClick={download}
       >
