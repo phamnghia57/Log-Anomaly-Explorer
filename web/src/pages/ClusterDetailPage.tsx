@@ -220,7 +220,7 @@ export function ClusterDetailPage() {
             </section>
 
             <Suspense fallback={<Skeleton className="h-[28rem]" />}>
-              <AssistantPanel clusterId={cluster.cluster_id} />
+              <AssistantPanel clusterId={cluster.cluster_id} episodeStartedAt={cluster.incident?.window_from} />
             </Suspense>
           </>
         )}

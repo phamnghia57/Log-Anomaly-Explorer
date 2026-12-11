@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import Markdown from "react-markdown";
 import { Bot, Loader2, Search, Send, Square, User } from "lucide-react";
 import type { AssistantMessage } from "@/lib/api";
+import { formatDateTime } from "@/lib/format";
 import { useAssistantConversation, useSendAssistantMessage } from "@/lib/queries";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -23,7 +24,7 @@ function assistantLink(url: string): string | undefined {
   }
 }
 
-function MessageBubble({ message }: { message: AssistantMessage }) {
+function MessageBubble({ message, isStreaming = false }: { message: AssistantMessage; isStreaming?: boolean }) {
   // role=tool: ket qua AI tu tra cuu (xem query-api/src/assistant/tools.py) -
   // hien dong trang thai ngan, khong phai bubble chat.
   if (message.role === "tool") {
@@ -40,22 +41,31 @@ function MessageBubble({ message }: { message: AssistantMessage }) {
   if (!message.content) return null;
 
   const isUser = message.role === "user";
+  const createdAt = message.created_at;
+  const hasTimestamp = typeof createdAt === "string" && Number.isFinite(Date.parse(createdAt));
   return (
     <div className={`flex gap-2 py-1.5 ${isUser ? "flex-row-reverse" : ""}`}>
       <div className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-muted">
         {isUser ? <User className="h-3.5 w-3.5" /> : <Bot className="h-3.5 w-3.5" />}
       </div>
-      <div
-        className={`min-w-0 max-w-[85%] rounded-lg px-3 py-2 text-sm [overflow-wrap:anywhere] ${
-          isUser ? "bg-primary text-primary-foreground whitespace-pre-wrap" : "bg-muted"
-        }`}
-      >
-        {isUser ? message.content : (
-          <div className="space-y-2 [&_a]:underline [&_blockquote]:border-l-2 [&_blockquote]:pl-3 [&_code]:font-mono [&_ol]:list-decimal [&_ol]:pl-5 [&_pre]:rounded-md [&_pre]:bg-background [&_pre]:p-3 [&_pre]:whitespace-pre-wrap [&_ul]:list-disc [&_ul]:pl-5">
-            <Markdown skipHtml disallowedElements={["img"]} urlTransform={assistantLink}>
-              {message.content}
-            </Markdown>
-          </div>
+      <div className="min-w-0 max-w-[85%]">
+        <div
+          className={`rounded-lg px-3 py-2 text-sm [overflow-wrap:anywhere] ${
+            isUser ? "bg-primary text-primary-foreground whitespace-pre-wrap" : "bg-muted"
+          }`}
+        >
+          {isUser ? message.content : (
+            <div className="space-y-2 [&_a]:underline [&_blockquote]:border-l-2 [&_blockquote]:pl-3 [&_code]:font-mono [&_ol]:list-decimal [&_ol]:pl-5 [&_pre]:rounded-md [&_pre]:bg-background [&_pre]:p-3 [&_pre]:whitespace-pre-wrap [&_ul]:list-disc [&_ul]:pl-5">
+              <Markdown skipHtml disallowedElements={["img"]} urlTransform={assistantLink}>
+                {message.content}
+              </Markdown>
+            </div>
+          )}
+        </div>
+        {!isStreaming && (
+          <p className={`mt-1 px-1 text-xs tabular-nums text-muted-foreground ${isUser ? "text-right" : ""}`}>
+            {hasTimestamp ? <time dateTime={createdAt}>{formatDateTime(createdAt)}</time> : "Không rõ thời điểm"}
+          </p>
         )}
       </div>
     </div>
@@ -66,7 +76,7 @@ function MessageBubble({ message }: { message: AssistantMessage }) {
 // Elastic Observability AI Assistant, thu gon - xem api-contract.md muc
 // "AI Assistant"). Hoi thoai duoc luu theo cluster_id, mo lai Incident View
 // van thay lai cau hoi/tra loi cu.
-export function AssistantPanel({ clusterId }: { clusterId: string }) {
+export function AssistantPanel({ clusterId, episodeStartedAt }: { clusterId: string; episodeStartedAt?: string }) {
   const [draft, setDraft] = useState("");
   // Cau tra loi dang chay ve tung doan (SSE) - chi ton tai trong luc cho, xong
   // thi hoi thoai day du tu response ghi vao cache va phan nay khong render nua.
@@ -147,12 +157,18 @@ export function AssistantPanel({ clusterId }: { clusterId: string }) {
   };
 
   return (
-    <div ref={bottomRef} className="flex min-w-0 flex-col rounded-xl border bg-card">
+    <section ref={bottomRef} aria-labelledby="assistant-heading" className="flex min-w-0 flex-col rounded-xl border bg-card">
       <div className="border-b px-4 py-2.5">
-        <h2 className="flex items-center gap-1.5 text-sm font-semibold text-muted-foreground">
+        <h2 id="assistant-heading" className="flex items-center gap-1.5 text-sm font-semibold text-muted-foreground">
           <Bot className="h-4 w-4" />
           Điều tra với AI Assistant
         </h2>
+        <p className="mt-1 text-xs text-muted-foreground">Hội thoại của cụm</p>
+        {episodeStartedAt && Number.isFinite(Date.parse(episodeStartedAt)) && (
+          <p className="mt-1 text-xs text-muted-foreground">
+            Đợt đang xem bắt đầu lúc <time dateTime={episodeStartedAt}>{formatDateTime(episodeStartedAt)}</time>
+          </p>
+        )}
       </div>
 
       <div className="min-w-0 px-4">
@@ -188,6 +204,7 @@ export function AssistantPanel({ clusterId }: { clusterId: string }) {
             )}
             {streaming.text && (
               <MessageBubble
+                isStreaming
                 message={{ role: "assistant", content: streaming.text, created_at: "" }}
               />
             )}
@@ -242,6 +259,6 @@ export function AssistantPanel({ clusterId }: { clusterId: string }) {
           <Send className="h-4 w-4" />
         </Button>
       </div>
-    </div>
+    </section>
   );
 }
