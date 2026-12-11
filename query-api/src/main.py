@@ -47,6 +47,7 @@ from .users import UserRepository
 from .sessions import SessionRepository
 from .login_limits import LoginLimiter
 from .incident_requests import IncidentPatch, ResolveIncident
+from .triage import DetectionStatus, IncidentTriageUnavailable, SortDirection, TriageMode, TriageSort, list_triage
 from . import config as query_config
 from clustering.src.incidents import IncidentConflict, IncidentRepository
 
@@ -320,6 +321,30 @@ def list_clusters(
     except ValueError as exc:  # status khong hop le -> loi cua nguoi goi, khong phai 500
         raise HTTPException(status_code=400, detail=str(exc)) from None
     return {"total": len(results), "clusters": results}
+
+
+@app.get("/clusters/triage", dependencies=[Depends(require_admin)])
+def list_cluster_triage(
+    request: Request,
+    mode: TriageMode = "needs_attention",
+    since: str | None = None,
+    status: DetectionStatus | None = None,
+    service: str | None = Query(default=None, min_length=1),
+    sort: TriageSort = "default",
+    direction: SortDirection = "desc",
+    limit: int = Query(default=25, ge=1, le=100),
+    offset: int = Query(default=0, ge=0),
+):
+    clusters = _require_cluster_store()
+    start = _parse_dt(since, "since")
+    if start is None:
+        start = (datetime.now(timezone.utc) - timedelta(days=DEFAULT_CLUSTER_WINDOW_DAYS)).isoformat()
+    try:
+        return list_triage(clusters, getattr(request.app.state, "incident_repository", None), since=start, mode=mode,
+                           status=status, service=service, sort=sort, direction=direction, limit=limit, offset=offset)
+    except IncidentTriageUnavailable:
+        logger.warning("Incident storage unavailable for dashboard triage")
+        return JSONResponse(status_code=503, content={"error": "incident_storage_unavailable"})
 
 
 @app.get("/clusters/{cluster_id}", dependencies=[Depends(require_admin)])

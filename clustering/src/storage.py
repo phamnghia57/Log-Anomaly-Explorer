@@ -212,6 +212,24 @@ class OpenSearchStore:
             raise StorageError(f"get_cluster failed: {exc}") from exc
         return response["_source"] if response.get("found") else None
 
+    def iter_triage_batches(self, *, since, batch_size=100):
+        """Pass the full time window without using OpenSearch's offset limit."""
+        body = {"query": {"range": {"last_seen": {"gte": since}}},
+                "sort": [{"cluster_id": "asc"}], "size": batch_size}
+        while True:
+            try:
+                response = self.client.search(index=self.clusters, body=body)
+                if response.get("timed_out") or response.get("_shards", {}).get("failed"):
+                    raise StorageError("incomplete cluster search")
+                hits = response["hits"]["hits"]
+            except Exception as exc:
+                raise StorageError("cannot read clusters for triage") from exc
+            if hits:
+                yield [hit["_source"] for hit in hits]
+            if len(hits) < batch_size:
+                return
+            body["search_after"] = hits[-1]["sort"]
+
     def list_history(self, cluster_id, *, since=None, limit=100):
         """Return the latest points for one cluster, oldest first (chart order).
         """
@@ -229,21 +247,49 @@ class OpenSearchStore:
         return [{field: hit["_source"][field] for field in ("cluster_id", "score", "status", "recorded_at")}
                 for hit in reversed(response["hits"]["hits"])]
 
-    def first_anomaly_after(self, cluster_id, resolved_at):
-        body = {
+    @staticmethod
+    def _anomaly_query(cluster_id, resolved_at=None):
+        filters = [
+            {"term": {"cluster_id": cluster_id}},
+            {"terms": {"status": ["anomalous", "alerted"]}},
+        ]
+        if resolved_at is not None:
+            filters.append({"range": {"last_seen": {"gt": resolved_at}}})
+        return {
             "size": 1,
-            "query": {"bool": {"filter": [
-                {"term": {"cluster_id": cluster_id}},
-                {"terms": {"status": ["anomalous", "alerted"]}},
-                {"range": {"last_seen": {"gt": resolved_at}}},
-            ]}},
+            "query": {"bool": {"filter": filters}},
             "sort": [{"last_seen": {"order": "asc", "unmapped_type": "date"}}, {"recorded_at": "asc"}],
         }
+
+    def first_anomaly_after(self, cluster_id, resolved_at):
+        body = self._anomaly_query(cluster_id, resolved_at)
         try:
             hits = self.client.search(index=self.history, body=body, ignore_unavailable=True)["hits"]["hits"]
             return hits[0]["_source"] if hits else None
         except Exception as exc:
             raise StorageError("cannot read incident recurrence") from exc
+
+    def first_anomalies(self, cutoffs):
+        """Batch the evidence lookup; None cutoff checks for any retained anomaly."""
+        if not cutoffs:
+            return {}
+        body = []
+        for cluster_id, cutoff in cutoffs.items():
+            body.extend([{"index": self.history, "ignore_unavailable": True}, self._anomaly_query(cluster_id, cutoff)])
+        try:
+            responses = self.client.msearch(body=body)["responses"]
+            if len(responses) != len(cutoffs):
+                raise StorageError("missing incident history responses")
+            evidence = {}
+            for cluster_id, result in zip(cutoffs, responses):
+                if result.get("error") or result.get("timed_out") or result.get("_shards", {}).get("failed"):
+                    raise StorageError("incomplete incident history")
+                hits = result["hits"]["hits"]
+                if hits:
+                    evidence[cluster_id] = hits[0]["_source"]
+            return evidence
+        except Exception as exc:
+            raise StorageError("cannot read incident evidence batch") from exc
 
     def close(self):
         self.client.close()

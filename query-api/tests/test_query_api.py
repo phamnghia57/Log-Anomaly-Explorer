@@ -204,6 +204,62 @@ def clusters(monkeypatch):
     return fake
 
 
+def test_triage_filters_and_sorts_across_batches(monkeypatch, clusters):
+    records = [record(f"closed-{i:02}", service="primary") for i in range(30)]
+    records += [record("ack", service="primary"), record("open", service="secondary", last_seen=iso(1)),
+                record("normal", "normal", service="primary"), record("old", last_seen=iso(5))]
+    states = {row["cluster_id"]: "resolved" for row in records[:30]} | {"ack": "acknowledged", "open": "open"}
+    calls = []
+
+    def iter_batches(*, since):
+        matching = [row for row in records if row["last_seen"] >= since]
+        yield matching[:25]
+        yield matching[25:]
+
+    class Incidents:
+        def current_batch(self, batch):
+            calls.append(len(batch))
+            return {row["cluster_id"]: {"episode_id": row["cluster_id"] + ":1",
+                                        "status": states[row["cluster_id"]], "resolved_at": iso(1)}
+                    for row in batch if row["cluster_id"] in states}
+
+    monkeypatch.setattr(clusters, "iter_triage_batches", iter_batches, raising=False)
+    monkeypatch.setattr(main.app.state, "incident_repository", Incidents(), raising=False)
+    params = {"since": iso(2), "limit": 1}
+    first = client.get("/clusters/triage", params=params).json()
+    assert first["total"] == 2 and first["clusters"][0]["cluster_id"] == "open"
+    assert calls == [25, 8]
+    second = client.get("/clusters/triage", params={**params, "offset": 1}).json()
+    assert second["clusters"][0]["cluster_id"] == "ack"
+    filtered = client.get("/clusters/triage", params={**params, "mode": "all", "service": "primary",
+                                                     "status": "normal"}).json()
+    assert filtered["detection_counts"] == {"alerted": 31, "normal": 1}
+    assert filtered["service_counts"] == {"primary": 1}
+    assert filtered["clusters"][0]["handling"] is None
+    closed = client.get("/clusters/triage", params={**params, "mode": "resolved", "offset": 29}).json()
+    assert closed["total"] == 30 and closed["clusters"][0]["status"] == "alerted"
+    assert closed["clusters"][0]["handling"]["status"] == "resolved"
+
+
+def test_triage_reports_incident_outage_and_keeps_detection(monkeypatch, clusters):
+    from ingestion.src.storage import StorageError
+
+    class BrokenIncidents:
+        def current_batch(self, _batch):
+            raise StorageError("unavailable")
+
+    monkeypatch.setattr(clusters, "iter_triage_batches", lambda **_: iter([[record()]]), raising=False)
+    monkeypatch.setattr(main.app.state, "incident_repository", BrokenIncidents(), raising=False)
+    for mode in ("needs_attention", "resolved"):
+        response = client.get("/clusters/triage", params={"mode": mode})
+        assert response.status_code == 503
+        assert response.json()["error"] == "incident_storage_unavailable"
+    body = client.get("/clusters/triage", params={"mode": "all"}).json()
+    assert body["incident_available"] is False and body["total"] == 1
+    assert body["clusters"][0]["handling"] is None
+    assert client.get("/clusters/triage", params={"mode": "invalid"}).status_code == 422
+
+
 class TestListClusters:
     def test_tra_ve_cum_tu_cluster_store(self, clusters):
         clusters.records = [record("c1"), record("c2", status="normal")]

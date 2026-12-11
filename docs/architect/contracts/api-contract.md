@@ -60,6 +60,30 @@ Danh sách cụm bất thường, đọc từ dữ liệu do Nam ghi theo [`clus
 | `status` | `anomalous` \| `alerted` \| `normal` | Lọc theo trạng thái |
 | `since` | ISO 8601 datetime | Mặc định theo retention hiện hành |
 
+### `GET /clusters/triage`
+
+Bảng Dashboard theo **đợt hiện tại** của mỗi cụm. Yêu cầu Bearer JWT admin.
+
+| Query param | Giá trị |
+|---|---|
+| `mode` | `needs_attention` (mặc định), `resolved`, `all` |
+| `since` | ISO 8601 datetime, lọc theo `last_seen` như `GET /clusters` |
+| `status`, `service` | Bộ lọc phát hiện (`normal`, `anomalous`, `alerted`) và tên service (`unknown` nếu thiếu) |
+| `sort`, `direction` | `default` (mặc định), `last_seen`, `score`, `logs`; `asc` hoặc `desc` (mặc định) |
+| `limit`, `offset` | Mặc định 25 và 0. `limit` tối đa 100 |
+
+Trả `{ total, clusters, detection_counts, service_counts, incident_available }`. Các hàng
+là dữ liệu cụm với `logs_total` thay cho `log_ids`, và `handling` chứa `episode_id`,
+`status` (`open`, `acknowledged`, `resolved`), `resolved_at` (có thể `null`).
+`handling: null` khi không có đợt hoặc `incident_available: false`. `total` đếm
+toàn bộ kết quả sau lọc. Hai nhóm số đếm áp dụng bộ lọc của nhóm còn lại trước khi phân trang.
+
+`needs_attention` luôn ưu tiên `open` trước `acknowledged` và mặc định xếp theo
+`last_seen` giảm dần trong mỗi nhóm. `resolved` mặc định xếp theo thời điểm đóng,
+`all` theo score. Các hàng bằng nhau được xếp theo `cluster_id` tăng dần.
+Nếu kho incident không khả dụng, `needs_attention` và `resolved` trả HTTP 503
+với `error: incident_storage_unavailable`. `all` vẫn trả dữ liệu cụm với `incident_available: false`.
+
 ### `GET /clusters/{cluster_id}`
 Chi tiết một cụm — dùng cho Incident View.
 

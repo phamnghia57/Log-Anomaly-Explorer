@@ -6,6 +6,8 @@ from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
 from importlib import import_module
 from threading import Barrier
+from time import perf_counter
+from unittest.mock import patch
 
 import pytest
 from fastapi.testclient import TestClient
@@ -57,11 +59,21 @@ def test_incident_lifecycle_with_legacy_history_and_export(stack, monkeypatch, t
     path = f"/clusters/{cluster_id}"
     first = client.get(path, headers=auth).json()["incident"]
     assert first["status"] == "open"
+    triage = "/clusters/triage"
+    assert client.get(triage).status_code == 401
+
+    def listed(mode="needs_attention"):
+        response = client.get(triage, headers=auth, params={"mode": mode})
+        assert response.status_code == 200, response.text
+        return {row["cluster_id"]: row for row in response.json()["clusters"]}
+
+    assert listed()[cluster_id]["handling"]["episode_id"] == first["episode_id"]
     ack = {"episode_id": first["episode_id"], "action": "acknowledge"}
     assert client.patch(path, json=ack).status_code == 401
     assert client.patch("/clusters/missing", headers=auth, json=ack).status_code == 404
     acknowledged = client.patch(path, headers=auth, json=ack)
     assert acknowledged.json()["acknowledged_by"] == "test-admin"
+    assert listed()[cluster_id]["handling"]["status"] == "acknowledged"
     assert client.patch(path, headers=auth, json=ack).json() == acknowledged.json()
 
     def resolution(incident, note, disposition="confirmed_incident"):
@@ -86,6 +98,8 @@ def test_incident_lifecycle_with_legacy_history_and_export(stack, monkeypatch, t
     assert closed["acknowledged_by"] == closed["resolved_by"] == "test-admin"
     assert client.patch(path, headers=auth, json=resolution(first, closed["note"])).json() == closed
     assert client.get(path, headers=auth).json()["incident"] == closed
+    assert cluster_id not in listed()
+    assert listed("resolved")[cluster_id]["handling"]["status"] == "resolved"
 
     def recur(offset):
         timestamp = (base + timedelta(seconds=offset)).isoformat()
@@ -98,6 +112,8 @@ def test_incident_lifecycle_with_legacy_history_and_export(stack, monkeypatch, t
     second = next_detail["incident"]
     assert next_detail["status"] == "normal"
     assert second["status"] == "open" and second["episode_id"] != first["episode_id"]
+    assert listed()[cluster_id]["handling"]["episode_id"] == second["episode_id"]
+    assert cluster_id not in listed("resolved")
     assert client.patch(path, headers=auth, json=ack).status_code == 409
     Clock.current += timedelta(seconds=2)
     assert client.patch(path, headers=auth, json=resolution(second, "Noise", "false_positive")).status_code == 200
@@ -121,6 +137,35 @@ def test_incident_lifecycle_with_legacy_history_and_export(stack, monkeypatch, t
     labels = json.loads(output.read_text(encoding="utf-8"))["incidents"]
     assert [label["incident_id"] for label in labels] == [first["episode_id"], third["episode_id"]]
     assert evaluate([original], output)["true_positive"] == 1
+
+
+def test_triage_pages_and_counts_opensearch_calls(stack):
+    client, state, auth = stack
+    store = state.cluster_store
+    template = store.get_cluster("auth-test-cluster")
+    documents = []
+    for index in range(300):
+        cluster_id = f"triage-{index:03}"
+        cluster = {**template, "cluster_id": cluster_id, "log_ids": [f"log-{n}" for n in range(40)],
+                   "status": "normal" if index % 2 else "alerted"}
+        documents.extend([{"index": {"_id": cluster_id}}, cluster])
+    assert not store.client.bulk(index=store.clusters, body=documents, refresh=True)["errors"]
+
+    durations = []
+    with (patch.object(store.client, "search", wraps=store.client.search) as search,
+          patch.object(store.client, "msearch", wraps=store.client.msearch) as msearch):
+        for offset in (0, 25, 125):
+            start = perf_counter()
+            response = client.get("/clusters/triage", headers=auth, params={"offset": offset})
+            durations.append(round((perf_counter() - start) * 1000, 1))
+            assert response.status_code == 200, response.text
+            body = response.json()
+            assert body["total"] == 151
+            assert len(body["clusters"]) == 25
+            assert body["clusters"][-1]["cluster_id"] == f"triage-{(offset + 23) * 2:03}"
+        assert search.call_count == 24  # 4 cluster reads + 4 episode reads per page request
+        assert msearch.call_count == 12  # one history request per batch, not per cluster
+    print(f"Triage 301 clusters, 25 rows/page: {durations} ms; 8 search + 4 msearch per request")
 
 
 def test_shared_login_limit_and_heartbeat_with_opensearch(stack, monkeypatch):
