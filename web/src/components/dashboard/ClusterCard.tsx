@@ -3,19 +3,19 @@ import { formatRelative } from "@/lib/format";
 import { ClusterStatusBadge } from "@/components/StatusBadge";
 import { Card, CardContent, CardHeader } from "@/components/ui/card";
 import { GitBranch } from "lucide-react";
-import { CLUSTER_STATUS_ACCENT, clusterLogCount, type DashboardCluster } from "./cluster-views/types";
+import { CLUSTER_STATUS_ACCENT, clusterLogCount, type ClusterViewProps, type DashboardCluster } from "./cluster-views/types";
 import { ClusterScoreBar } from "./ClusterScoreBar";
 
 const ClusterCardSparkline = lazy(() =>
   import("./ClusterCardSparkline").then((m) => ({ default: m.ClusterCardSparkline })),
 );
 
-export function ClusterCard({ cluster: c, onSelect }: { cluster: DashboardCluster; onSelect: (id: string) => void }) {
+export function ClusterCard({ cluster: c, onSelect }: { cluster: DashboardCluster; onSelect: ClusterViewProps["onSelect"] }) {
   return (
     <div className="group relative min-w-0" data-cluster-history-id={c.cluster_id}>
       <button
         type="button"
-        onClick={() => onSelect(c.cluster_id)}
+        onClick={(event) => onSelect(c.cluster_id, event.currentTarget)}
         className="absolute inset-0 cursor-pointer rounded-xl focus-visible:ring-2 focus-visible:ring-ring"
         aria-label={`Mở cụm ${c.signature || c.cluster_id}`}
         aria-haspopup="dialog"

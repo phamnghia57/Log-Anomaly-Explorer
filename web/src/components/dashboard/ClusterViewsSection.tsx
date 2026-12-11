@@ -1,8 +1,9 @@
 import { lazy, Suspense, useEffect, useMemo, useRef, useState, type ComponentType } from "react";
 import { useQueries, useQueryClient } from "@tanstack/react-query";
 import { Skeleton } from "@/components/ui/skeleton";
+import { Button } from "@/components/ui/button";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
-import type { ClusterRecord, ClusterStatus } from "@/lib/api";
+import type { ClusterRecord, ClusterStatus, TriageMode } from "@/lib/api";
 import { CLUSTER_HISTORY_QUERY_KEY, clusterHistoryOptions } from "@/lib/queries";
 import { ServiceFacets } from "./ServiceFacets";
 import { StatusFacets } from "./StatusFacets";
@@ -12,7 +13,7 @@ import { ClusterDetailSheet } from "./cluster-views/ClusterDetailSheet";
 import { ClusterHeatmapView } from "./cluster-views/ClusterHeatmapView";
 import { ClusterTableView } from "./cluster-views/ClusterTableView";
 import type { ClusterView, ClusterViewProps } from "./cluster-views/types";
-import { useClusterView } from "./cluster-views/use-cluster-view";
+import type { useClusterTriage } from "./cluster-views/use-cluster-triage";
 import { useVisibleHistoryIds } from "./cluster-views/use-visible-history-ids";
 
 const ClusterRadarView = lazy(() =>
@@ -21,12 +22,65 @@ const ClusterRadarView = lazy(() =>
 
 const views = [
   { value: "card", label: "Card", Component: ClusterCardView },
-  { value: "table", label: "Table", Component: ClusterTableView },
+  { value: "table", label: "Table", Component: null },
   { value: "heatmap", label: "Heatmap", Component: ClusterHeatmapView },
   { value: "radar", label: "Radar", Component: ClusterRadarView },
-] satisfies { value: ClusterView; label: string; Component: ComponentType<ClusterViewProps> }[];
+] satisfies { value: ClusterView; label: string; Component: ComponentType<ClusterViewProps> | null }[];
 
-export function ClusterViewsSection({ facets, status, service, onStatusChange, onServiceChange, since, listUpdatedAt, isLoading }: {
+type Triage = ReturnType<typeof useClusterTriage>;
+const triageModes: { value: TriageMode; label: string }[] = [
+  { value: "needs_attention", label: "Cần xử lý" },
+  { value: "resolved", label: "Đã đóng" },
+  { value: "all", label: "Tất cả" },
+];
+
+function TriageTable({ triage, clusters, onSelect }: ClusterViewProps & { triage: Triage }) {
+  const pending = triage.isPending || triage.isPlaceholderData;
+  const total = triage.data?.total ?? 0;
+  const emptyLabel = triage.mode === "needs_attention" ? "Không có sự cố cần xử lý khớp bộ lọc."
+    : triage.mode === "resolved" ? "Không có sự cố đã đóng khớp bộ lọc." : "Không có cụm nào khớp bộ lọc.";
+
+  return (
+    <div className="space-y-3">
+      <div role="group" aria-label="Trạng thái xử lý" className="flex flex-wrap gap-1">
+        {triageModes.map(({ value, label }) => (
+          <Button key={value} type="button" size="sm" variant={triage.mode === value ? "secondary" : "ghost"}
+            aria-pressed={triage.mode === value} onClick={() => triage.selectMode(value)}>{label}</Button>
+        ))}
+      </div>
+      {triage.isError ? (
+        <div role="alert" className="flex flex-wrap items-center gap-2 rounded-lg border p-3 text-sm">
+          <span>Danh sách xử lý chưa khả dụng.</span>
+          <Button type="button" size="sm" variant="outline" disabled={triage.isFetching}
+            onClick={() => void triage.refetch()}>Thử lại</Button>
+        </div>
+      ) : pending ? <Skeleton className="h-36" aria-busy="true" /> : (
+        <>
+          {triage.data?.incident_available === false && (
+            <p role="status" className="text-sm text-muted-foreground">Trạng thái xử lý chưa khả dụng.</p>
+          )}
+          {clusters.length ? (
+            <ClusterTableView clusters={clusters} onSelect={onSelect} mode={triage.mode}
+              sort={triage.sort} onSort={triage.selectSort} incidentAvailable={triage.data?.incident_available === true} />
+          ) : <p className="rounded-lg border border-dashed p-10 text-center text-sm text-muted-foreground">{emptyLabel}</p>}
+        </>
+      )}
+      {total > triage.pageSize && (
+        <nav aria-label="Phân trang cụm" className="flex flex-wrap items-center justify-end gap-2 text-sm">
+          <span className="me-2 tabular-nums text-muted-foreground">
+            Trang {Math.floor(triage.offset / triage.pageSize) + 1} / {Math.ceil(total / triage.pageSize)}
+          </span>
+          <Button type="button" size="sm" variant="outline" disabled={pending || triage.isError || triage.offset === 0}
+            onClick={() => triage.changePage(-1)}>Trang trước</Button>
+          <Button type="button" size="sm" variant="outline" disabled={pending || triage.isError || triage.offset + triage.pageSize >= total}
+            onClick={() => triage.changePage(1)}>Trang sau</Button>
+        </nav>
+      )}
+    </div>
+  );
+}
+
+export function ClusterViewsSection({ facets, status, service, onStatusChange, onServiceChange, since, listUpdatedAt, isLoading, view, selectView, triage }: {
   facets?: CrossFiltered;
   status: ClusterStatus | "all";
   service: string;
@@ -35,23 +89,31 @@ export function ClusterViewsSection({ facets, status, service, onStatusChange, o
   since: string;
   listUpdatedAt: number;
   isLoading: boolean;
+  view: ClusterView;
+  selectView: (view: string) => void;
+  triage: Triage;
 }) {
-  const { view, selectView } = useClusterView();
   const [selection, setSelection] = useState<ClusterRecord>();
   const section = useRef<HTMLElement>(null);
   const trigger = useRef<HTMLElement | SVGElement | null>(null);
   const queryClient = useQueryClient();
-  const lastList = useRef<{ since: string; updatedAt: number }>(undefined);
+  const lastList = useRef<{ since: string; key: string; updatedAt: number }>(undefined);
   const pendingHistoryIds = useRef(new Set<string>());
+  const tableActive = view === "table";
+  const tableReady = !triage.isPlaceholderData && !triage.isError && Boolean(triage.data);
+  const tableRows = tableReady ? triage.data?.clusters : undefined;
+  const activeListKey = tableActive ? triage.listKey : "clusters";
+  const activeListUpdatedAt = tableActive ? triage.dataUpdatedAt : listUpdatedAt;
   const filtered = facets?.grid;
-  const sorted = useMemo(() => [...(filtered ?? [])].sort((a, b) =>
+  const sorted = useMemo(() => tableActive ? (tableRows ?? []) : [...(filtered ?? [])].sort((a, b) =>
     b.score - a.score || Date.parse(b.last_seen) - Date.parse(a.last_seen) || a.cluster_id.localeCompare(b.cluster_id),
-  ), [filtered]);
+  ), [filtered, tableActive, tableRows]);
 
-  const selected = selection && (facets ? sorted.find((cluster) => cluster.cluster_id === selection.cluster_id) : selection);
+  const selected = selection && ((tableActive ? tableReady : facets)
+    ? sorted.find((cluster) => cluster.cluster_id === selection.cluster_id) : selection);
   if (selected !== selection) setSelection(selected);
 
-  const visibleIds = useVisibleHistoryIds(section, view, sorted, isLoading);
+  const visibleIds = useVisibleHistoryIds(section, view, sorted, tableActive ? !tableReady : isLoading);
   const selectedId = selected?.cluster_id;
   const historyIds = useMemo(() => {
     const visible = new Set(visibleIds);
@@ -91,10 +153,11 @@ export function ClusterViewsSection({ facets, status, service, onStatusChange, o
       void queryClient.invalidateQueries({ queryKey, exact: true, refetchType: "none" });
     }
 
-    if (listUpdatedAt) {
+    if (activeListUpdatedAt) {
       const previous = lastList.current;
-      lastList.current = { since, updatedAt: listUpdatedAt };
-      if (previous && (previous.since !== since || previous.updatedAt !== listUpdatedAt)) {
+      lastList.current = { since, key: activeListKey, updatedAt: activeListUpdatedAt };
+      if (previous && (previous.since !== since
+          || (previous.key === activeListKey && previous.updatedAt !== activeListUpdatedAt))) {
         historyIds.forEach((id) => pending.add(id));
         void queryClient.invalidateQueries({ queryKey: CLUSTER_HISTORY_QUERY_KEY, refetchType: "none" });
       }
@@ -108,14 +171,12 @@ export function ClusterViewsSection({ facets, status, service, onStatusChange, o
       pending.delete(id);
       void queryClient.refetchQueries({ queryKey, exact: true, type: "active" }, { cancelRefetch: false });
     }
-  }, [histories, historyIds, listUpdatedAt, queryClient, since]);
+  }, [histories, historyIds, activeListKey, activeListUpdatedAt, queryClient, since]);
 
-  function openCluster(id: string) {
+  function openCluster(id: string, opener: HTMLElement | SVGElement) {
     const cluster = sorted.find((item) => item.cluster_id === id);
     if (!cluster) return;
-    const active = document.activeElement;
-    trigger.current = (active instanceof HTMLElement || active instanceof SVGElement)
-      && active.closest('[role="tabpanel"]') ? active : null;
+    trigger.current = opener;
     setSelection(cluster);
   }
 
@@ -138,14 +199,23 @@ export function ClusterViewsSection({ facets, status, service, onStatusChange, o
         </div>
         <div className="grid min-w-0 gap-4 lg:grid-cols-[180px_minmax(0,1fr)]">
           <aside className="space-y-4 lg:sticky lg:top-6 lg:self-start">
-            {facets && <StatusFacets clusters={facets.forStatusFacets} value={status} onChange={onStatusChange} />}
-            {facets && <ServiceFacets clusters={facets.forServiceFacets} value={service} onChange={onServiceChange} />}
+            {tableActive ? (
+              <>
+                <StatusFacets counts={triage.data?.detection_counts} value={status} onChange={onStatusChange} />
+                <ServiceFacets counts={triage.data?.service_counts} value={service} onChange={onServiceChange} />
+              </>
+            ) : facets && (
+              <>
+                <StatusFacets clusters={facets.forStatusFacets} value={status} onChange={onStatusChange} />
+                <ServiceFacets clusters={facets.forServiceFacets} value={service} onChange={onServiceChange} />
+              </>
+            )}
           </aside>
 
           <div className="min-w-0">
             {views.map(({ value, Component }) => (
               <TabsContent key={value} value={value} className="min-w-0">
-                {isLoading ? (
+                {!Component ? <TriageTable triage={triage} clusters={clusters} onSelect={openCluster} /> : isLoading ? (
                   <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3" aria-busy="true">
                     {Array.from({ length: 3 }, (_, index) => <Skeleton key={index} className="h-36" />)}
                   </div>

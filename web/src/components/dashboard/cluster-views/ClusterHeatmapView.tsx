@@ -72,7 +72,7 @@ export function ClusterHeatmapView({ clusters, onSelect }: ClusterViewProps) {
                               aria-haspopup="dialog"
                               aria-label={`Mở cụm ${pattern} · ${service} · ${statusLabel} · ${logLabel === undefined ? "Chưa có số log" : `Số log ${logLabel}`}`}
                               className={`inline-flex size-16 cursor-pointer flex-col items-center justify-center gap-0.5 rounded font-medium hover:ring-1 hover:ring-ring focus-visible:ring-2 focus-visible:ring-ring ${CLUSTER_STATUS_STYLES[cluster.status]}`}
-                              onClick={() => onSelect(cluster.cluster_id)}
+                              onClick={(event) => onSelect(cluster.cluster_id, event.currentTarget)}
                             >
                               <span>{logLabel ?? "—"}</span>
                               <span className="font-sans text-[10px] leading-tight">{statusLabel}</span>

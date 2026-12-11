@@ -91,6 +91,29 @@ export interface ClusterRecord {
   incident?: IncidentEpisode | null;
 }
 
+export type TriageMode = "needs_attention" | "resolved" | "all";
+export type TriageSortField = "last_seen" | "score" | "logs";
+export type TriageSort = { field: TriageSortField; direction: "asc" | "desc" };
+export type IncidentHandling = Pick<IncidentEpisode, "episode_id" | "status"> & { resolved_at: string | null };
+
+export interface TriageParams {
+  since: string;
+  mode: TriageMode;
+  status?: ClusterStatus;
+  service?: string;
+  sort?: TriageSort;
+  limit: number;
+  offset: number;
+}
+
+export interface TriagePage {
+  total: number;
+  clusters: (ClusterRecord & { handling: IncidentHandling | null })[];
+  detection_counts: Partial<Record<ClusterStatus, number>>;
+  service_counts: Record<string, number>;
+  incident_available: boolean;
+}
+
 export const loginAdmin = loginSession;
 
 // Client chi nhan cac duong dan Query API, khong nhan URL tuy y/URL Jaeger.
@@ -243,6 +266,14 @@ export function listClusters(params: { status?: ClusterStatus | ""; since?: stri
   return queryJson<{ total: number; clusters: ClusterRecord[] }>("/clusters", {
     status: params.status || undefined,
     since: params.since,
+  }, signal);
+}
+
+export function listClusterTriage(params: TriageParams, signal?: AbortSignal) {
+  return queryJson<TriagePage>("/clusters/triage", {
+    since: params.since, mode: params.mode, status: params.status, service: params.service,
+    sort: params.sort?.field, direction: params.sort?.direction,
+    limit: String(params.limit), offset: String(params.offset),
   }, signal);
 }
 

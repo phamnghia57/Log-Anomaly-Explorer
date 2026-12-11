@@ -1,58 +1,42 @@
-import { lazy, Suspense, useMemo, useState } from "react";
+import { lazy, Suspense } from "react";
 import { ArrowDown, ArrowUp, ArrowUpDown } from "lucide-react";
 import { useTheme } from "next-themes";
 import { ClusterStatusBadge } from "@/components/StatusBadge";
 import { Button } from "@/components/ui/button";
+import { Badge } from "@/components/ui/badge";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { formatDateTime, formatRelative } from "@/lib/format";
 import { getChartTheme } from "@/lib/chart-theme";
+import type { IncidentHandling, TriageMode, TriageSort, TriageSortField } from "@/lib/api";
 import { ClusterScoreBar } from "../ClusterScoreBar";
 import { serviceOf } from "../facet-filters";
-import { CLUSTER_STATUS_ACCENT, clusterLogCount, type ClusterViewProps, type DashboardCluster } from "./types";
+import { CLUSTER_STATUS_ACCENT, clusterLogCount, type ClusterViewProps } from "./types";
 
 const Sparkline = lazy(() => import("../ClusterCardSparkline").then((m) => ({ default: m.ClusterCardSparkline })));
 
-const sortValues = {
-  score: (cluster: DashboardCluster) => cluster.score,
-  logs: clusterLogCount,
-  lastSeen: (cluster: DashboardCluster) => Date.parse(cluster.last_seen),
+const handlingLabels: Record<IncidentHandling["status"], string> = {
+  open: "Chưa tiếp nhận", acknowledged: "Đã tiếp nhận", resolved: "Đã đóng",
 };
-type SortField = keyof typeof sortValues;
-type SortDirection = "ascending" | "descending";
 
-export function ClusterTableView({ clusters, onSelect }: ClusterViewProps) {
+export function ClusterTableView({ clusters, onSelect, sort, onSort, mode, incidentAvailable }: ClusterViewProps & {
+  sort?: TriageSort;
+  onSort: (field: TriageSortField) => void;
+  mode: TriageMode;
+  incidentAvailable: boolean;
+}) {
   const { resolvedTheme } = useTheme();
   const { colors } = getChartTheme(resolvedTheme);
   const scoreLimit = clusters.reduce((max, cluster) => Math.max(
     max, cluster.score, cluster.history?.length === 1 ? cluster.history[0].score : 0,
   ), 1);
-  const [sort, setSort] = useState<{ field: SortField; direction: SortDirection }>({
-    field: "score", direction: "descending",
-  });
-  const sorted = useMemo(() => {
-    const valueOf = sortValues[sort.field];
-    return [...clusters].sort((a, b) => {
-      const aValue = valueOf(a);
-      const bValue = valueOf(b);
-      // Giá trị thiếu hoặc không hợp lệ luôn nằm cuối bảng ở cả hai chiều sắp xếp.
-      if (!Number.isFinite(aValue) || !Number.isFinite(bValue)) {
-        return Number(Number.isFinite(bValue)) - Number(Number.isFinite(aValue));
-      }
-      return sort.direction === "descending" ? bValue - aValue : aValue - bValue;
-    });
-  }, [clusters, sort]);
+  const activeSort = sort ?? { field: mode === "all" ? "score" : mode === "resolved" ? "handling" : "last_seen", direction: "desc" };
 
-  function sortHeader(field: SortField, label: string, alignRight = false) {
-    const direction = sort.field === field ? sort.direction : undefined;
+  function sortHeader(field: TriageSortField, label: string, alignRight = false) {
+    const direction = activeSort.field === field ? activeSort.direction === "asc" ? "ascending" : "descending" : undefined;
     const Icon = direction === "ascending" ? ArrowUp : direction === "descending" ? ArrowDown : ArrowUpDown;
     return (
       <TableHead scope="col" aria-sort={direction} className={alignRight ? "text-right" : undefined}>
-        <Button type="button" variant="ghost" size="sm" onClick={() => {
-          setSort((current) => ({
-            field,
-            direction: current.field === field && current.direction === "descending" ? "ascending" : "descending",
-          }));
-        }}>
+        <Button type="button" variant="ghost" size="sm" onClick={() => onSort(field)}>
           {label}
           <Icon aria-hidden="true" className={direction ? "text-foreground" : "text-muted-foreground"} />
         </Button>
@@ -65,17 +49,18 @@ export function ClusterTableView({ clusters, onSelect }: ClusterViewProps) {
       <Table aria-label="Bảng cụm bất thường">
         <TableHeader className="bg-muted/40">
           <TableRow>
-            <TableHead scope="col" className="pl-3">Trạng thái</TableHead>
+            <TableHead scope="col" className="pl-3">Phát hiện</TableHead>
             <TableHead scope="col">Service</TableHead>
             <TableHead scope="col">Pattern</TableHead>
             {sortHeader("logs", "Số log", true)}
             {sortHeader("score", "Score", true)}
             <TableHead scope="col">Xu hướng</TableHead>
-            {sortHeader("lastSeen", "Gần nhất")}
+            {sortHeader("last_seen", "Gần nhất")}
+            <TableHead scope="col" aria-sort={activeSort.field === "handling" ? "descending" : undefined}>Xử lý</TableHead>
           </TableRow>
         </TableHeader>
         <TableBody>
-          {sorted.map((cluster) => {
+          {clusters.map((cluster) => {
             const pattern = cluster.signature || cluster.cluster_id;
             const accent = cluster.status === "normal" ? "border-l-transparent" : CLUSTER_STATUS_ACCENT[cluster.status];
             const singlePoint = cluster.history?.length === 1 ? cluster.history[0] : undefined;
@@ -87,8 +72,8 @@ export function ClusterTableView({ clusters, onSelect }: ClusterViewProps) {
               : `Score hiện tại ${cluster.score.toFixed(2)}. Chưa có điểm lịch sử trong khoảng đang xem.`;
             return (
               <TableRow key={cluster.cluster_id} className="cursor-pointer focus-within:bg-muted/50" onClick={(event) => {
-                event.currentTarget.querySelector("button")?.focus({ preventScroll: true });
-                onSelect(cluster.cluster_id);
+                const opener = event.currentTarget.querySelector("button");
+                if (opener) onSelect(cluster.cluster_id, opener);
               }}>
                 <TableCell className={`border-l-2 pl-3 ${accent}`}><ClusterStatusBadge status={cluster.status} /></TableCell>
                 <TableCell className="font-mono text-xs">{serviceOf(cluster)}</TableCell>
@@ -126,6 +111,14 @@ export function ClusterTableView({ clusters, onSelect }: ClusterViewProps) {
                 </TableCell>
                 <TableCell className="text-xs text-muted-foreground" title={formatDateTime(cluster.last_seen)}>
                   {formatRelative(cluster.last_seen)}
+                </TableCell>
+                <TableCell>
+                  {cluster.handling ? (
+                    <Badge variant="secondary" title={cluster.handling.resolved_at ? formatDateTime(cluster.handling.resolved_at) : undefined}
+                      className={cluster.handling.status === "resolved" ? "bg-violet-100 text-violet-800 dark:bg-violet-950 dark:text-violet-200" : undefined}>
+                      {handlingLabels[cluster.handling.status]}
+                    </Badge>
+                  ) : <span className="text-xs text-muted-foreground">{incidentAvailable ? "—" : "Chưa khả dụng"}</span>}
                 </TableCell>
               </TableRow>
             );

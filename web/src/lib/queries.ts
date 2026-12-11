@@ -1,14 +1,16 @@
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   type AssistantStreamEvent,
   type SearchParams,
   type ClusterRecord,
   type IncidentAction,
+  type TriageParams,
   getAssistantConversation,
   getCluster,
   getClusterHistory,
   getClusteringHeartbeat,
   listClusters,
+  listClusterTriage,
   searchLogs,
   searchAggregations,
   getSystemHealth,
@@ -26,6 +28,18 @@ export function useClusters(since?: string, refetchIntervalMs: number | false = 
     queryKey: ["clusters", since],
     queryFn: ({ signal }) => listClusters({ since }, signal),
     refetchInterval: refetchIntervalMs, // du lieu "song" - cum co the doi status/score giua cac lan clustering chay
+  });
+}
+
+export const CLUSTER_TRIAGE_QUERY_KEY = ["cluster-triage"] as const;
+
+export function useClusterTriagePage(params: TriageParams, enabled: boolean, refetchIntervalMs: number | false) {
+  return useQuery({
+    queryKey: [...CLUSTER_TRIAGE_QUERY_KEY, params],
+    queryFn: ({ signal }) => listClusterTriage(params, signal),
+    enabled,
+    placeholderData: keepPreviousData,
+    refetchInterval: enabled ? refetchIntervalMs : false,
   });
 }
 
@@ -73,10 +87,12 @@ export function useUpdateIncident(clusterId: string) {
       queryClient.setQueriesData<ClusterRecord>({ queryKey }, (cluster) =>
         cluster ? { ...cluster, incident } : cluster,
       );
+      void queryClient.invalidateQueries({ queryKey: CLUSTER_TRIAGE_QUERY_KEY });
     },
     onError: (error) => {
       if (error instanceof ApiError && error.status === 409) {
         void queryClient.invalidateQueries({ queryKey });
+        void queryClient.invalidateQueries({ queryKey: CLUSTER_TRIAGE_QUERY_KEY });
       }
     },
   });
