@@ -2,12 +2,13 @@ import { Suspense, lazy, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import { useCluster, useClusterHistory } from "@/lib/queries";
 import { formatDateTime } from "@/lib/format";
-import { getJaegerTraceUrl } from "@/lib/api";
+import { getJaegerTraceUrl, type IncidentEpisode } from "@/lib/api";
 import { AppShell } from "@/components/layout/AppShell";
 import { ClusterStatusBadge } from "@/components/StatusBadge";
 import { CopyValue } from "@/components/CopyValue";
 import { LogTable } from "@/components/LogTable";
 import { IncidentActions } from "@/components/incident/IncidentActions";
+import { Badge } from "@/components/ui/badge";
 import { Card, CardContent } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -18,6 +19,11 @@ const TRACE_PREVIEW_COUNT = 40;
 const LOGS_PAGE_SIZE = 100;
 // Tran `logs_limit` cua API - xin qua muc nay API tra 422, nen phai chan o day.
 const LOGS_MAX = 1000;
+const INCIDENT_STATUS_LABELS: Record<IncidentEpisode["status"], string> = {
+  open: "Chưa tiếp nhận",
+  acknowledged: "Đã tiếp nhận",
+  resolved: "Đã đóng",
+};
 
 // Tach rieng chunk ECharts, cung ly do voi AnomalyScoreChart o DashboardPage.
 const ClusterScoreHistoryChart = lazy(() =>
@@ -68,8 +74,21 @@ export function ClusterDetailPage() {
           <>
             <Card className="py-5">
               <CardContent className="px-5">
+                <dl className="mb-3 flex flex-wrap gap-x-5 gap-y-2 text-xs">
+                  <div className="flex items-center gap-2">
+                    <dt className="text-muted-foreground">Phát hiện</dt>
+                    <dd><ClusterStatusBadge status={cluster.status} /></dd>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <dt className="text-muted-foreground">Xử lý</dt>
+                    <dd>
+                      <Badge variant="secondary" role="status" aria-label="Trạng thái xử lý">
+                        {cluster.incident ? INCIDENT_STATUS_LABELS[cluster.incident.status] : "Chưa khả dụng"}
+                      </Badge>
+                    </dd>
+                  </div>
+                </dl>
                 <div className="mb-3 flex flex-wrap items-center gap-3">
-                  <ClusterStatusBadge status={cluster.status} />
                   <span className="min-w-0 [overflow-wrap:anywhere] font-mono text-xs text-muted-foreground">{cluster.cluster_id}</span>
                   <CopyValue value={cluster.cluster_id} label="cluster ID" />
                   <CopyValue value={window.location.href} label="liên kết" />
