@@ -128,6 +128,33 @@ describe("frontend authentication integration", () => {
     expect(calls("/clusters")).toHaveLength(2);
   });
 
+  it.each([["30s", 2], ["off", 1]])("refreshes the incident view with the dashboard auto-refresh choice %s", async (choice, expected) => {
+    vi.useFakeTimers();
+    saveSession(session());
+    localStorage.setItem("lae-dashboard-auto-refresh", choice);
+    let score = 4;
+    fetchMock.mockImplementation(async (url: string) => {
+      const path = new URL(url, "http://x").pathname;
+      if (path.endsWith("/history")) return Response.json({ cluster_id: "c1", points: [] });
+      if (path.endsWith("/clusters/c1")) return Response.json({
+        cluster_id: "c1", signature: "timeout", status: "alerted", score, trace_ids: [], logs: [], logs_total: 250,
+        first_seen: "2026-11-25T00:00:00Z", last_seen: "2026-11-25T00:01:00Z", incident: null,
+      });
+      return Response.json({ messages: [] });
+    });
+    renderApp("/clusters/c1");
+    const calls = (path: string) => fetchMock.mock.calls.filter(([url]) => new URL(url, "http://x").pathname.endsWith(path));
+    await act(async () => { await vi.dynamicImportSettled(); await vi.advanceTimersByTimeAsync(1); });
+    expect(screen.getByText("4.00")).toBeVisible();
+    expect(screen.getByText("Logs liên quan").nextElementSibling).toHaveTextContent("250");
+
+    score = 9;
+    await act(async () => { await vi.advanceTimersByTimeAsync(30_000); });
+    expect(calls("/clusters/c1")).toHaveLength(expected);
+    expect(calls("/clusters/c1/history")).toHaveLength(expected);
+    expect(screen.getByText(choice === "off" ? "4.00" : "9.00")).toBeVisible();
+  });
+
   it("keeps polling public system health when startup refresh returns 503", async () => {
     vi.useFakeTimers();
     fetchMock.mockImplementation((url) => Promise.resolve(url.endsWith("/auth/refresh")
