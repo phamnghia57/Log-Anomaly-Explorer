@@ -17,10 +17,10 @@ export function SystemStatusPage() {
           <Button variant="outline" size="sm" onClick={() => { void refetch(); }}>Kiểm tra lại</Button>
         </div>
         {mismatchedBackend && (
-          <div className="rounded-xl border border-amber-500 bg-amber-50 p-4 text-sm text-amber-900 dark:border-amber-400/50 dark:bg-amber-900/30 dark:text-amber-200" role="alert">
-            Backend đang chạy bản <code>{mismatchedBackend}</code> còn giao diện này build từ bản{" "}
-            <code>{WEB_GIT_SHA}</code>. Hai bản lệch nhau — rebuild backend trên VM trước khi kết
-            luận lỗi, xem <code>docs/task/runbook.md</code>.
+          <div className="rounded-xl border bg-muted p-4 text-sm text-muted-foreground" role="status">
+            Giao diện đang ở bản <code>{WEB_GIT_SHA}</code>, backend ở bản <code>{mismatchedBackend}</code>.
+            Điều này bình thường nếu các thay đổi gần đây chỉ nằm ở giao diện. Nếu có thay đổi backend
+            hoặc tính năng mới báo lỗi, chạy <code>./deploy/deploy.sh main</code> trên VM.
           </div>
         )}
         {isPending && <p role="status">Đang kiểm tra dịch vụ…</p>}

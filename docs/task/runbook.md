@@ -265,8 +265,9 @@ khởi động lại container** nếu Compose không phát hiện thay đổi t
   build đủ service, đặt `GIT_SHA` và tự kiểm `/health` thay cho cả bước xác nhận ở trên.
 
   Quên truyền `GIT_SHA` thì `version` là `unknown` — không phải lỗi, chỉ là không kiểm tra được.
-  Trang **Trạng thái hệ thống** của web cũng so SHA này với SHA mà Vercel build và hiện cảnh báo
-  khi hai bên lệch nhau, nên lỗi "frontend mới gọi backend cũ" không còn âm thầm.
+  Trang **Trạng thái hệ thống** của web cũng so SHA này với SHA mà Vercel build và hiện thông báo
+  khi hai bên lệch nhau, nên lỗi "frontend mới gọi backend cũ" không còn âm thầm. Lệch là bình
+  thường nếu các commit chênh nhau chỉ sửa `web/`; chỉ cần deploy lại khi có thay đổi backend.
 
 Luôn verify lại bằng lệnh đọc trực tiếp cấu hình đang chạy thật, đừng tin vào việc "đã sửa file
 là xong":
