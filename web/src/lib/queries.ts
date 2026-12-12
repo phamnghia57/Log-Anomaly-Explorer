@@ -8,9 +8,11 @@ import {
   getAssistantConversation,
   getCluster,
   getClusterHistory,
+  getIncidentEvidence,
   getClusteringHeartbeat,
   listClusters,
   listClusterTriage,
+  listIncidentEpisodes,
   searchLogs,
   searchAggregations,
   getSystemHealth,
@@ -78,6 +80,23 @@ export function useClusterHistory(clusterId: string | undefined, refetchInterval
   return useQuery({ ...clusterHistoryOptions(clusterId), refetchInterval: refetchIntervalMs });
 }
 
+export function useIncidentEpisodes(clusterId: string, before: number | null, enabled: boolean, refreshMs: number | false) {
+  return useQuery({
+    queryKey: ["incident-episodes", clusterId, before],
+    queryFn: ({ signal }) => listIncidentEpisodes(clusterId, before, signal),
+    enabled,
+    refetchInterval: enabled ? refreshMs : false,
+  });
+}
+
+export function useIncidentEvidence(clusterId: string, episodeId: string, enabled: boolean) {
+  return useQuery({
+    queryKey: ["incident-evidence", clusterId, episodeId],
+    queryFn: ({ signal }) => getIncidentEvidence(clusterId, episodeId, signal),
+    enabled,
+  });
+}
+
 export function useUpdateIncident(clusterId: string) {
   const queryClient = useQueryClient();
   const queryKey = ["cluster", clusterId];
@@ -89,11 +108,14 @@ export function useUpdateIncident(clusterId: string) {
         cluster ? { ...cluster, incident } : cluster,
       );
       void queryClient.invalidateQueries({ queryKey: CLUSTER_TRIAGE_QUERY_KEY });
+      void queryClient.invalidateQueries({ queryKey: ["incident-episodes", clusterId] });
+      void queryClient.invalidateQueries({ queryKey: ["incident-evidence", clusterId] });
     },
     onError: (error) => {
       if (error instanceof ApiError && error.status === 409) {
         void queryClient.invalidateQueries({ queryKey });
         void queryClient.invalidateQueries({ queryKey: CLUSTER_TRIAGE_QUERY_KEY });
+        void queryClient.invalidateQueries({ queryKey: ["incident-episodes", clusterId] });
       }
     },
   });

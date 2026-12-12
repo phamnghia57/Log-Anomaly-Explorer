@@ -10,6 +10,9 @@ import { ClusterStatusBadge } from "@/components/StatusBadge";
 import { CopyValue } from "@/components/CopyValue";
 import { LogTable } from "@/components/LogTable";
 import { IncidentActions } from "@/components/incident/IncidentActions";
+import { IncidentEpisodes } from "@/components/incident/IncidentEpisodes";
+import { IncidentEvidence } from "@/components/incident/IncidentEvidence";
+import { IncidentTimeline } from "@/components/incident/IncidentTimeline";
 import { Badge } from "@/components/ui/badge";
 import { Card, CardContent } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
@@ -45,6 +48,8 @@ export function ClusterDetailPage() {
   const navigate = useNavigate();
   const [showAllTraces, setShowAllTraces] = useState(false);
   const [logsLimit, setLogsLimit] = useState(LOGS_PAGE_SIZE);
+  const [selection, setSelection] = useState<{ clusterId: string; episode: IncidentEpisode }>();
+  const archived = selection?.clusterId === id ? selection?.episode : undefined;
 
   // Dung chung lua chon tu lam moi voi Dashboard (ke ca "Tat").
   const [autoRefreshMs] = useState(readAutoRefresh);
@@ -75,7 +80,25 @@ export function ClusterDetailPage() {
           </div>
         )}
 
-        {cluster && (
+        {cluster && <IncidentEpisodes key={cluster.cluster_id} clusterId={cluster.cluster_id}
+          current={cluster.incident ?? null} selected={archived} refreshMs={autoRefreshMs}
+          onSelect={(episode) => setSelection(episode ? { clusterId: cluster.cluster_id, episode } : undefined)} />}
+
+        {cluster && archived && (
+          <>
+            <Card className="py-5">
+              <CardContent className="space-y-3 px-5">
+                <h2 className="font-semibold">Đợt #{archived.episode} · Đã đóng</h2>
+                <p className="text-xs text-muted-foreground">Đợt trước · Chỉ đọc</p>
+                <IncidentTimeline episode={archived} />
+              </CardContent>
+            </Card>
+            <IncidentEvidence key={archived.episode_id} clusterId={cluster.cluster_id}
+              episode={archived} service={cluster.service} />
+          </>
+        )}
+
+        {cluster && !archived && (
           <>
             <Card className="py-5">
               <CardContent className="px-5">
@@ -172,6 +195,9 @@ export function ClusterDetailPage() {
                 )}
               </CardContent>
             </Card>
+
+            {cluster.incident && <IncidentEvidence key={cluster.incident.episode_id}
+              clusterId={cluster.cluster_id} episode={cluster.incident} service={cluster.service} />}
 
             {history && history.points.length > 0 && (
               <div className="grafana-panel min-w-0 rounded-xl border bg-card p-4 sm:p-6">

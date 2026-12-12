@@ -56,15 +56,33 @@ export type IncidentDisposition = "confirmed_incident" | "false_positive";
 
 export interface IncidentEpisode {
   episode_id: string;
+  episode?: number;
   status: "open" | "acknowledged" | "resolved";
   window_from: string;
   window_to: string;
+  detected_at?: string;
   acknowledged_at?: string;
   acknowledged_by?: string;
   resolved_at?: string;
   resolved_by?: string;
   disposition?: IncidentDisposition;
   note?: string;
+}
+
+export interface IncidentEpisodePage {
+  current: IncidentEpisode;
+  history: IncidentEpisode[];
+  next_before: number | null;
+}
+
+export interface EpisodeEvidence {
+  window_from: string;
+  window_to: string;
+  logs: StructuredLog[];
+  missing_logs: number;
+  traces: { trace_id: string; status: "available" | "not_found" | "unavailable" | "unconfigured" }[];
+  incomplete: boolean;
+  truncated: boolean;
 }
 
 export type IncidentAction =
@@ -279,6 +297,18 @@ export function listClusterTriage(params: TriageParams, signal?: AbortSignal) {
 
 export function updateIncident(clusterId: string, change: IncidentAction) {
   return queryJson<IncidentEpisode>(`/clusters/${encodeURIComponent(clusterId)}`, undefined, undefined, change, "PATCH");
+}
+
+export function listIncidentEpisodes(clusterId: string, before: number | null, signal?: AbortSignal) {
+  return queryJson<IncidentEpisodePage>(`/clusters/${encodeURIComponent(clusterId)}/episodes`, {
+    before: before === null ? undefined : String(before),
+  }, signal);
+}
+
+export function getIncidentEvidence(clusterId: string, episodeId: string, signal?: AbortSignal) {
+  return queryJson<EpisodeEvidence>(
+    `/clusters/${encodeURIComponent(clusterId)}/episodes/${encodeURIComponent(episodeId)}/evidence`, undefined, signal,
+  );
 }
 
 export function getCluster(clusterId: string, params?: { logsLimit?: number; logsOffset?: number }, signal?: AbortSignal) {

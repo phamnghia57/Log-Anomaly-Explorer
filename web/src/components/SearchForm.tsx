@@ -16,6 +16,7 @@ const searchSchema = z.object({
   level: z.enum(["", "DEBUG", "INFO", "WARN", "ERROR", "FATAL"]).optional(),
   q: z.string().optional(),
   from: z.string().optional(),
+  to: z.string().optional(),
 });
 
 export type SearchFormValues = z.infer<typeof searchSchema>;
@@ -40,7 +41,7 @@ export function SearchForm({
 }) {
   const form = useForm<SearchFormValues>({
     resolver: zodResolver(searchSchema),
-    defaultValues: { service: "", trace_id: "", level: "", q: "", from: "", ...defaultValues },
+    defaultValues: { service: "", trace_id: "", level: "", q: "", from: "", to: "", ...defaultValues },
   });
 
   function suggestionField(name: SuggestionField, label: string, placeholder: string, className?: string) {
@@ -68,7 +69,7 @@ export function SearchForm({
   return (
     <form
       onSubmit={form.handleSubmit(onSubmit)}
-      className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-6 xl:items-end"
+      className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-7 xl:items-end"
     >
       {suggestionField("service", "Service", "Chọn hoặc nhập service")}
       {suggestionField("trace_id", "Trace ID", "Chọn hoặc nhập Trace ID", "font-mono")}
@@ -111,7 +112,11 @@ export function SearchForm({
             </DropdownMenuContent>
           </DropdownMenu>
         </div>
-        <Input id="from" type="datetime-local" {...form.register("from")} />
+        <Input id="from" type="datetime-local" step="0.001" {...form.register("from")} />
+      </div>
+      <div className="space-y-1.5">
+        <Label htmlFor="to">Đến thời điểm</Label>
+        <Input id="to" type="datetime-local" step="0.001" {...form.register("to")} />
       </div>
       <Button type="submit" className="gap-2">
         <Search className="h-4 w-4" />
