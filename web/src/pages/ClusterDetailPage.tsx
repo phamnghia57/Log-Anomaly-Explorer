@@ -5,6 +5,7 @@ import { formatDateTime } from "@/lib/format";
 import { getJaegerTraceUrl } from "@/lib/api";
 import { AppShell } from "@/components/layout/AppShell";
 import { readAutoRefresh } from "@/components/dashboard/auto-refresh";
+import { clusterLogCount } from "@/components/dashboard/cluster-views/types";
 import { ClusterStatusBadge } from "@/components/StatusBadge";
 import { CopyValue } from "@/components/CopyValue";
 import { LogTable } from "@/components/LogTable";
@@ -90,7 +91,7 @@ export function ClusterDetailPage() {
                   <div>
                     <dt className="text-xs uppercase tracking-wide text-muted-foreground">Logs liên quan</dt>
                     <dd className="mt-1 text-xl font-semibold">
-                      {cluster.logs?.length ?? cluster.log_ids?.length ?? 0}
+                      {clusterLogCount(cluster)}
                     </dd>
                   </div>
                   <div>

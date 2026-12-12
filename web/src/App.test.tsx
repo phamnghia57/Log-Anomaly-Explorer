@@ -137,7 +137,7 @@ describe("frontend authentication integration", () => {
       const path = new URL(url, "http://x").pathname;
       if (path.endsWith("/history")) return Response.json({ cluster_id: "c1", points: [] });
       if (path.endsWith("/clusters/c1")) return Response.json({
-        cluster_id: "c1", signature: "timeout", status: "alerted", score, trace_ids: [], logs: [], logs_total: 0,
+        cluster_id: "c1", signature: "timeout", status: "alerted", score, trace_ids: [], logs: [], logs_total: 250,
         first_seen: "2026-11-25T00:00:00Z", last_seen: "2026-11-25T00:01:00Z", incident: null,
       });
       return Response.json({ messages: [] });
@@ -146,6 +146,7 @@ describe("frontend authentication integration", () => {
     const calls = (path: string) => fetchMock.mock.calls.filter(([url]) => new URL(url, "http://x").pathname.endsWith(path));
     await act(async () => { await vi.dynamicImportSettled(); await vi.advanceTimersByTimeAsync(1); });
     expect(screen.getByText("4.00")).toBeVisible();
+    expect(screen.getByText("Logs liên quan").nextElementSibling).toHaveTextContent("250");
 
     score = 9;
     await act(async () => { await vi.advanceTimersByTimeAsync(30_000); });
