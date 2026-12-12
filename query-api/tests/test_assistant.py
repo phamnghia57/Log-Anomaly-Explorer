@@ -11,7 +11,7 @@ from __future__ import annotations
 
 import importlib
 import json
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
 
 import pytest
@@ -45,7 +45,7 @@ class FakeClusterStore:
 
 class FakeConversationRepository:
     def __init__(self):
-        self.docs: dict[str, dict] = {}
+        self.docs: dict[str | tuple[str, str], dict] = {}
 
     def get(self, cluster_id, *, episode_id=None):
         return self.docs.get(cluster_id if episode_id is None else (cluster_id, episode_id))
@@ -124,11 +124,12 @@ def azure_openai_env(monkeypatch):
     ("POST", "/assistant/clusters/c1/conversation/messages"),
 ])
 @pytest.mark.parametrize("authorization", [None, "Bearer invalid"])
-def test_assistant_requires_admin_before_storage_or_openai(method, path, authorization):
+@pytest.mark.parametrize("params", [{}, {"episode_id": "c1:1"}])
+def test_assistant_requires_admin_before_storage_or_openai(method, path, authorization, params):
     client.headers.pop("Authorization", None)
     if authorization:
         client.headers["Authorization"] = authorization
-    response = client.request(method, path, json={"message": "hi"} if method == "POST" else None)
+    response = client.request(method, path, params=params, json={"message": "hi"} if method == "POST" else None)
     assert response.status_code == 401
     assert response.headers["www-authenticate"] == "Bearer"
 
@@ -824,6 +825,140 @@ def patch_openai_stream(monkeypatch, chunk_batches):
 
     monkeypatch.setattr(assistant_service, "OpenAI", factory)
     return calls
+
+
+@pytest.fixture
+def episode_fixture(clusters, conversations, monkeypatch):
+    base = datetime(2026, 12, 1, tzinfo=timezone.utc)
+    active = {"number": 1}
+    windows = {n: (base + timedelta(minutes=2 * n), base + timedelta(minutes=2 * n + 1)) for n in (1, 2)}
+
+    class Incidents:
+        def find_episode(self, cluster, episode_id):
+            assert cluster["cluster_id"] == "c1"
+            for n in windows:
+                if episode_id == f"c1:{n}" and n <= active["number"]:
+                    current = n == active["number"]
+                    return {"episode_id": episode_id, "number": n, "signature": "Scoped signature",
+                            "status": "open" if current else "resolved"}, current
+            return None
+
+        def evidence_bounds(self, episode):
+            return windows[episode["number"]]
+
+    points = []
+    for n, (start, _) in windows.items():
+        seen = (start + timedelta(seconds=1)).isoformat()
+        trace_id = str(n) * 32
+        write(f"log-{n}", timestamp=seen, trace_id=trace_id, message=f"EVIDENCE_{n}")
+        points.append({"first_seen": seen, "last_seen": seen, "score": n, "status": "alerted",
+                       "evidence_refs": [{"log_id": f"log-{n}", "timestamp": seen, "trace_id": trace_id}]})
+    crossing = {**points[1], "first_seen": windows[1][0].isoformat(), "score": 70237}
+    # The storage query may return overlapping windows and old points without refs.
+    clusters.episode_evidence_points = lambda *_: ([*points, crossing, {}], False)
+    clusters.records = [record("c1", signature="LATEST_CLUSTER_SIGNATURE", score=90237, log_ids=["log-2"])]
+    conversations.append_turn("c1", [{"role": "user", "content": "LEGACY_CHAT", "created_at": base.isoformat()}])
+    monkeypatch.setattr(main.app.state, "incident_repository", Incidents(), raising=False)
+    return active, windows
+
+
+def test_two_episode_json_turns_use_only_scoped_context_and_tools(
+    episode_fixture, conversations, azure_openai_env, monkeypatch,
+):
+    active, windows = episode_fixture
+    settings = importlib.import_module("query-api.src.assistant.config")
+    tools_module = importlib.import_module("query-api.src.assistant.tools")
+    monkeypatch.setattr(settings, "JAEGER_QUERY_URL", "http://jaeger.test/jaeger")
+    monkeypatch.setattr(settings, "MAX_TOOL_ROUNDS", 2)
+    trace_fetches = []
+    allowed = "2" * 32
+    start, end = windows[2]
+    first_us, last_us = (int(t.timestamp()) * 1_000_000 for t in (start, end))
+
+    def fetch_trace(url, **_kwargs):
+        trace_fetches.append(url)
+        assert url.endswith(allowed)
+        return FakeJaegerResponse(payload={"data": [{"traceID": allowed, "spans": [
+            {"startTime": first_us - 1, "duration": 10, "operationName": "TRACE_OTHER"},
+            {"startTime": first_us + 1, "duration": 10, "operationName": "TRACE_THIS"},
+            {"startTime": last_us - 1, "duration": 10, "operationName": "TRACE_CROSSES_END"},
+        ]}]})
+
+    monkeypatch.setattr(tools_module.httpx, "get", fetch_trace)
+    calls = [
+        _FakeToolCall("history", "get_cluster_history", "{}"),
+        _FakeToolCall("logs", "search_related_logs", '{"limit": 50}'),
+        _FakeToolCall("trace-other", "get_trace", json.dumps({"trace_id": "1" * 32})),
+        _FakeToolCall("trace-this", "get_trace", json.dumps({"trace_id": allowed})),
+        _FakeToolCall("clusters", "list_active_clusters", "{}"),
+    ]
+    holder = patch_openai(monkeypatch, [
+        fake_response(fake_message(content="First answer")),
+        fake_response(fake_message(tool_calls=calls)),
+        fake_response(fake_message(content="Second answer")),
+    ])
+    root = "/assistant/clusters/c1/conversation"
+    first = client.post(root + "/messages", params={"episode_id": "c1:1"}, json={"message": "FIRST_CHAT"})
+    assert first.status_code == 200 and first.json()["episode_id"] == "c1:1"
+    active["number"] = 2
+    assert client.post(root + "/messages", params={"episode_id": "c1:1"}, json={"message": "late"}).status_code == 409
+    assert client.post(root + "/messages", params={"episode_id": "foreign:2"}, json={"message": "foreign"}).status_code == 404
+    second = client.post(root + "/messages", params={"episode_id": "c1:2"}, json={"message": "SECOND_CHAT"})
+    assert second.status_code == 200 and second.json()["episode_id"] == "c1:2"
+    sent = holder["instance"].calls
+    assert sent[0]["metadata"]["langfuse_session_id"] != sent[1]["metadata"]["langfuse_session_id"]
+    assert "EVIDENCE_1" in sent[0]["messages"][1]["content"]
+    for call in sent[1:]:
+        serialized = json.dumps(call["messages"], ensure_ascii=False)
+        assert "EVIDENCE_2" in serialized
+        assert all(marker not in serialized for marker in (
+            "EVIDENCE_1", "FIRST_CHAT", "LEGACY_CHAT", "LATEST_CLUSTER_SIGNATURE", "90237", "70237",
+            "TRACE_OTHER", "TRACE_CROSSES_END",
+        ))
+    assert "dữ liệu một phần" in sent[1]["messages"][0]["content"]
+    assert "list_active_clusters" not in {schema["function"]["name"] for schema in sent[1]["tools"]}
+    tool_results = {row["tool_call_id"]: json.loads(row["content"]) for row in sent[-1]["messages"] if row["role"] == "tool"}
+    assert [point["score"] for point in tool_results["history"]["points"]] == [2]
+    assert tool_results["logs"]["total"] == 1
+    assert tool_results["trace-other"]["error"] == "trace_id is outside the episode evidence"
+    assert tool_results["trace-this"]["spans"][0]["operation"] == "TRACE_THIS"
+    assert tool_results["trace-this"]["span_count"] == 1
+    assert len(trace_fetches) == 1
+    assert "error" in tool_results["clusters"]
+    assert client.get(root, params={"episode_id": "c1:1"}).json() == first.json()
+    assert client.get(root, params={"episode_id": "c1:2"}).json() == second.json()
+    assert client.get(root).json()["messages"] == conversations.docs["c1"]["messages"]
+
+
+def test_episode_stream_keeps_original_scope_when_recurrence_happens_mid_turn(
+    episode_fixture, conversations, azure_openai_env, monkeypatch,
+):
+    active, _ = episode_fixture
+    snapshots = []
+
+    def create(**kwargs):
+        snapshots.append(tuple(entry["content"] or "" for entry in kwargs["messages"]))
+        first = len(snapshots) == 1
+        def response():
+            yield fake_chunk("Answer ")
+            if first:
+                active["number"] = 2
+            yield fake_chunk("one" if first else "two")
+        return response()
+
+    monkeypatch.setattr(assistant_service, "OpenAI", lambda **_: SimpleNamespace(
+        chat=SimpleNamespace(completions=SimpleNamespace(create=create)),
+    ))
+    root = "/assistant/clusters/c1/conversation"
+    for number in (1, 2):
+        response = client.post(root + "/messages", params={"episode_id": f"c1:{number}"},
+                               json={"message": f"QUESTION_{number}"}, headers={"Accept": "text/event-stream"})
+        events = [json.loads(line[6:]) for line in response.text.splitlines() if line.startswith("data: ")]
+        assert events[-1]["conversation"] == client.get(root, params={"episode_id": f"c1:{number}"}).json()
+        assert events[-1]["conversation"]["episode_id"] == f"c1:{number}"
+        assert events[-1]["conversation"]["messages"][-1]["content"] == ("Answer one" if number == 1 else "Answer two")
+    assert "EVIDENCE_1" in snapshots[0][1] and "EVIDENCE_2" in snapshots[1][1]
+    assert all("QUESTION_1" not in content and "EVIDENCE_1" not in content for content in snapshots[1])
 
 
 class TestStreamingSSE:

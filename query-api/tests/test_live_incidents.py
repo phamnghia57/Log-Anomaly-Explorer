@@ -265,3 +265,48 @@ def test_shared_login_limit_and_heartbeat_with_opensearch(stack, monkeypatch):
     stale = client.get(path)
     assert stale.status_code == 503
     assert stale.json()["reason"] == "stale"
+
+
+def test_assistant_scopes_upgrade_strict_mapping_and_expire_independently(stack, monkeypatch):
+    _, state, _ = stack
+    storage = import_module("query-api.src.assistant.storage")
+    index = f"{state.cluster_store.clusters}-assistant"
+    monkeypatch.setattr(storage.config, "CONVERSATIONS_INDEX", index)
+    repo = storage.ConversationRepository(state.store)
+    cluster_id = "auth-test-cluster"
+    date = "2026-01-01T00:00:00Z"
+    fields = {k: v for k, v in storage.CONVERSATION_MAPPING["properties"].items() if k != "episode_id"}
+    legacy = {"cluster_id": cluster_id, "created_at": date, "updated_at": date, "messages": [{"content": "legacy"}]}
+    try:
+        repo.client.indices.create(index=index, body={
+            "settings": {"number_of_shards": 1, "number_of_replicas": 0},
+            "mappings": {"dynamic": "strict", "properties": fields},
+        })
+        repo.client.index(index=index, id=cluster_id, body=legacy, refresh=True)
+        repo.ensure_ready()
+        assert repo.get(cluster_id) == legacy
+
+        first, second = f"{cluster_id}:1", f"{cluster_id}:2"
+        barrier = Barrier(2)
+
+        def complete(content):
+            barrier.wait()
+            return repo.append_turn(cluster_id, [{"content": content}], episode_id=first)
+
+        with ThreadPoolExecutor(max_workers=2) as executor:
+            saved = list(executor.map(complete, ["first A", "first B"]))
+        assert {len(result["messages"]) for result in saved} == {1, 2}
+        assert {m["content"] for m in repo.get(cluster_id, episode_id=first)["messages"]} == {"first A", "first B"}
+        assert repo.get(cluster_id, episode_id=second) is None
+        repo.append_turn(cluster_id, [{"content": "second"}], episode_id=second)
+        repo.client.indices.refresh(index=index)
+        assert repo.delete_older_than("2026-02-01T00:00:00Z") == 1
+        assert repo.get(cluster_id) is None
+        assert repo.get(cluster_id, episode_id=second)["messages"] == [{"content": "second"}]
+        first_doc = repo.get(cluster_id, episode_id=first)
+        repo.client.index(index=index, id=f"episode:{first}", body={**first_doc, "updated_at": date}, refresh=True)
+        assert repo.delete_older_than("2026-02-01T00:00:00Z") == 1
+        assert repo.get(cluster_id, episode_id=first) is None
+        assert repo.get(cluster_id, episode_id=second) is not None
+    finally:
+        repo.client.indices.delete(index=index, ignore=[404])

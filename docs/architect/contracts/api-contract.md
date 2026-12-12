@@ -273,21 +273,28 @@ một vùng Azure khác (không phải East Asia — vd. Southeast Asia/East US)
 quan tới vùng của VM gọi đến nó.
 
 ### `GET /assistant/clusters/{cluster_id}/conversation`
-Hội thoại điều tra hiện có của một cụm — 1 conversation/cụm (không phải nhiều thread). Trả
-`messages: []` nếu chưa ai hỏi AI về cụm này lần nào (không phải lỗi).
+Cần Bearer JWT admin. Bỏ qua query `episode_id` để đọc hội thoại của cả cụm như trước.
+Truyền `episode_id` để đọc riêng hội thoại của đợt hiện tại hoặc đợt đã đóng
+thuộc cụm. Trả `messages: []` nếu phạm vi đó chưa có tin nhắn. Trả `404` nếu
+cụm hoặc đợt không tồn tại hoặc đợt không thuộc cụm, và `503` nếu kho cần dùng
+chưa khả dụng.
 
 Response:
 ```json
 { "cluster_id": "...", "messages": [ { "role": "user|assistant|tool", "content": "...", "created_at": "..." } ] }
 ```
 
+Nếu có query `episode_id`, response thêm trường `episode_id` ngang hàng với
+`cluster_id`. Hội thoại cũ theo cụm giữ nguyên khóa và không được gán vào một đợt.
+
 ### `POST /assistant/clusters/{cluster_id}/conversation/messages`
 Gửi 1 tin nhắn, AI có thể tự gọi tool để điều tra thêm trước khi trả lời. Trả về **toàn bộ** hội
 thoại đã lưu sau lượt này (không chỉ tin nhắn mới).
 
-- Request: `{ "message": "..." }`
+- Cần Bearer JWT admin. Request: `{ "message": "..." }`; query `episode_id` tùy chọn như endpoint đọc.
 - Response 200: giống response của `GET` ở trên.
-- Response 404: `cluster_id` không tồn tại.
+- Response 404: cụm hoặc đợt không tồn tại, hoặc đợt không thuộc cụm.
+- Response 409: đợt được chỉ định đã đóng hoặc không còn là đợt hiện tại.
 - Response 503: thiếu `AZURE_OPENAI_API_KEY`/`AZURE_OPENAI_ENDPOINT`, hoặc kho hội thoại/cụm chưa
   sẵn sàng (`STORAGE_BACKEND=memory`).
 - Response 502: lỗi gọi Azure OpenAI (timeout, quota, …) — không làm sập service.
@@ -308,6 +315,14 @@ dòng trống, với đúng một trong các khoá:
 Lỗi xảy ra **trước** khi stream bắt đầu (404 cụm không tồn tại, 503 thiếu cấu hình) vẫn trả HTTP
 status thật như nhánh JSON. Nếu stream kết thúc mà chưa có event `conversation` thì lượt chat đã
 bị ngắt giữa đường — client phải coi là lỗi, không được ghi hội thoại thiếu vào cache.
+
+Khi có `episode_id`, server chốt khóa hội thoại và khoảng bằng chứng trước khi
+gọi model. Một lượt đã bắt đầu vẫn ghi vào đúng khóa đó nếu cụm tái phát hoặc
+đợt đóng trong lúc stream. Cả JSON và SSE chỉ nối tin nhắn sau khi model hoàn tất lượt.
+Log mẫu và công cụ tìm log chỉ đọc tham chiếu có timestamp trong khoảng đã chốt.
+Điểm score chỉ dùng khi cửa sổ log nằm trọn trong khoảng này. Jaeger chỉ nhận trace
+ID từ log mẫu và trả span nằm trọn trong đợt. Công cụ liệt kê cụm khác chỉ dùng
+trong hội thoại theo cụm. Khi thiếu bằng chứng đã lưu, ngữ cảnh nêu rõ phần thiếu.
 
 ### `GET /assistant/health`
 Tình trạng AI Assistant cho trang "Trạng thái hệ thống" — **không yêu cầu token** (giống
@@ -342,7 +357,7 @@ message cũ được gửi lại — hội thoại vẫn **lưu đầy đủ**, 
 cắt về đầu một lượt `user` để không để lại message `tool` mồ côi làm API trả 400).
 
 **Retention**: `ASSISTANT_RETENTION_DAYS` (mặc định 30) xoá hội thoại không được hỏi tiếp quá số
-ngày này, theo `updated_at`. Job nền chạy mỗi `ASSISTANT_RETENTION_INTERVAL_SECONDS` giây (mặc
+ngày này, theo `updated_at` riêng của từng hội thoại cụm hoặc đợt. Job nền chạy mỗi `ASSISTANT_RETENTION_INTERVAL_SECONDS` giây (mặc
 định 86400); đặt `0` để tắt và chạy bằng cron ngoài:
 `python -m query-api.src.assistant.retention`.
 

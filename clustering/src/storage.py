@@ -184,7 +184,7 @@ class OpenSearchStore:
     def episode_evidence_points(self, cluster_id, window_from, window_to):
         body = {
             "size": EPISODE_WINDOW_LIMIT + 1,
-            "_source": ["evidence_refs", "evidence_truncated"],
+            "_source": ["evidence_refs", "evidence_truncated", "first_seen", "last_seen", "score", "status"],
             "query": {"bool": {"filter": [
                 {"term": {"cluster_id": cluster_id}},
                 {"range": {"first_seen": {"lt": window_to}}},
