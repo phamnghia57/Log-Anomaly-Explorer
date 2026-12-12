@@ -11,7 +11,8 @@ def test_cycle_batches_alerts_then_appends_final_status(monkeypatch):
     class Store:
         def ensure_ready(self): pass
         def read_logs(self, start, end): return []
-        def write_cycle(self, cycle, end):
+        def write_cycle(self, cycle, end, *, evidence_by_id):
+            assert evidence_by_id == {}
             calls.append(("cycle", [(r["cluster_id"], r["status"]) for r in cycle], end))
         def close(self): calls.append(("close",))
     def send(batch, *, window_to, store, incidents, on_delivery):
@@ -48,7 +49,7 @@ def test_live_cycle_without_clusters_still_writes_heartbeat(monkeypatch):
     metrics = store.write_heartbeat.call_args.kwargs
     assert metrics["cycle_seconds"] >= 0
     assert metrics["logs_read"] == 0 and metrics["clusters_out"] == 0
-    store.write_cycle.assert_called_once_with([], metrics["window_to"])
+    store.write_cycle.assert_called_once_with([], metrics["window_to"], evidence_by_id={})
 
 
 @pytest.mark.parametrize("outcomes, expected_signals", [

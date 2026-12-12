@@ -47,6 +47,7 @@ from .users import UserRepository
 from .sessions import SessionRepository
 from .login_limits import LoginLimiter
 from .incident_requests import IncidentPatch, ResolveIncident
+from .incident_evidence import read_episode_evidence
 from .triage import DetectionStatus, IncidentTriageUnavailable, SortDirection, TriageMode, TriageSort, list_triage
 from . import config as query_config
 from clustering.src.incidents import IncidentConflict, IncidentRepository
@@ -405,6 +406,35 @@ def patch_cluster(request: Request, cluster_id: str, change: IncidentPatch,
         raise HTTPException(409, str(exc)) from None
     except StorageError:
         raise HTTPException(503, "Incident storage unavailable") from None
+
+
+def _incident_read_context(request, cluster_id):
+    clusters = _require_cluster_store()
+    cluster = clusters.get_cluster(cluster_id)
+    if not cluster:
+        raise HTTPException(status_code=404, detail="cluster not found")
+    incidents = getattr(request.app.state, "incident_repository", None)
+    if incidents is None:
+        raise HTTPException(status_code=503, detail="incident storage unavailable")
+    return clusters, cluster, incidents
+
+
+@app.get("/clusters/{cluster_id}/episodes", dependencies=[Depends(require_admin)])
+def list_incident_episodes(
+    request: Request, cluster_id: str, limit: int = Query(20, ge=1, le=50),
+    before: int | None = Query(None, ge=1),
+):
+    _, cluster, incidents = _incident_read_context(request, cluster_id)
+    return incidents.list_episodes(cluster, limit=limit, before=before)
+
+
+@app.get("/clusters/{cluster_id}/episodes/{episode_id}/evidence", dependencies=[Depends(require_admin)])
+def get_incident_evidence(request: Request, cluster_id: str, episode_id: str):
+    clusters, cluster, incidents = _incident_read_context(request, cluster_id)
+    bounds = incidents.episode_evidence_window(cluster, episode_id)
+    if bounds is None:
+        raise HTTPException(status_code=404, detail="incident episode not found")
+    return read_episode_evidence(clusters, store, cluster_id, *bounds)
 
 
 @app.get("/clusters/{cluster_id}/history", dependencies=[Depends(require_admin)])

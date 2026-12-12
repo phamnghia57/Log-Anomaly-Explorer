@@ -168,6 +168,75 @@ def test_triage_pages_and_counts_opensearch_calls(stack):
     print(f"Triage 301 clusters, 25 rows/page: {durations} ms; 8 search + 4 msearch per request")
 
 
+def test_episode_history_reads_only_selected_evidence(stack, monkeypatch):
+    client, state, auth = stack
+    base = datetime.now(timezone.utc).replace(microsecond=0) - timedelta(minutes=10)
+
+    class Clock(datetime):
+        current = base
+
+        @classmethod
+        def now(cls, tz=None):
+            return cls.current.astimezone(tz) if tz else cls.current.replace(tzinfo=None)
+
+    monkeypatch.setattr(incidents, "datetime", Clock)
+    evidence_api = import_module("query-api.src.incident_evidence")
+    monkeypatch.setattr(evidence_api.config, "JAEGER_QUERY_URL", "")
+    clusters = state.cluster_store
+    original = clusters.get_cluster("auth-test-cluster")
+    cluster_id = "episode-evidence"
+    path = f"/clusters/{cluster_id}"
+
+    def seed(label, seconds):
+        timestamp = (base + timedelta(seconds=seconds)).isoformat()
+        trace_id = label * 32
+        log = {"timestamp": timestamp, "trace_id": trace_id, "span_id": label * 16,
+               "level": "ERROR", "message": label, "service": original["service"]}
+        if label != "c":
+            state.store.write_log(label, log)
+        row = {**original, "cluster_id": cluster_id, "first_seen": timestamp, "last_seen": timestamp,
+               "log_ids": [label], "trace_ids": [trace_id]}
+        clusters.write_cycle([row], timestamp, evidence_by_id={
+            label: {"log_id": label, "trace_id": trace_id, "timestamp": timestamp},
+        })
+        return client.get(path, headers=auth).json()["incident"]
+
+    def close(episode, note, label="confirmed_incident"):
+        return client.patch(path, headers=auth, json={
+            "action": "resolve", "episode_id": episode["episode_id"], "note": note, "disposition": label,
+            "window_from": episode["window_from"], "window_to": (base + timedelta(minutes=5)).isoformat(),
+        })
+
+    first = seed("a", -60)
+    ack = {"action": "acknowledge", "episode_id": first["episode_id"]}
+    assert client.patch(path, headers=auth, json=ack).status_code == 200
+    closed = close(first, "first conclusion").json()
+    assert closed["detected_at"] == first["detected_at"]
+    second = seed("b", 30)
+    Clock.current += timedelta(minutes=1)
+    assert close(second, "second conclusion", "false_positive").status_code == 200
+    third = seed("c", 90)
+
+    assert client.get(f"{path}/episodes").status_code == 401
+    page = client.get(f"{path}/episodes", headers=auth, params={"limit": 1}).json()
+    assert page["current"]["episode_id"] == third["episode_id"]
+    assert page["history"][0]["note"] == "second conclusion"
+    earlier = client.get(f"{path}/episodes", headers=auth, params={"before": page["next_before"]}).json()
+    assert earlier["history"][0] == closed
+    assert earlier["next_before"] is None
+    assert closed["acknowledged_by"] == closed["resolved_by"] == "test-admin"
+    assert client.patch(path, headers=auth, json=ack).status_code == 409
+
+    for episode, label in ((first, "a"), (second, "b"), (third, "c")):
+        url = f'{path}/episodes/{episode["episode_id"]}/evidence'
+        body = client.get(url, headers=auth).json()
+        assert [log["log_id"] for log in body["logs"]] == ([] if label == "c" else [label])
+        assert body["missing_logs"] == int(label == "c")
+        assert body["traces"] == [{"trace_id": label * 32, "status": "unconfigured"}]
+        foreign = f'/clusters/auth-test-cluster/episodes/{episode["episode_id"]}/evidence'
+        assert client.get(foreign, headers=auth).status_code == 404
+
+
 def test_shared_login_limit_and_heartbeat_with_opensearch(stack, monkeypatch):
     client, state, _ = stack
     monkeypatch.setattr(limits.config, "AUTH_LOGIN_MAX_ATTEMPTS", 2)

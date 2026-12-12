@@ -113,7 +113,30 @@ nhiêu log chưa tải. Lưu ý `len(logs)` có thể **nhỏ hơn** số lượ
 
 Chi tiết cũng trả `incident` với `episode_id`, `status` (`open`, `acknowledged`,
 `resolved`), `window_from`, `window_to` và thông tin người thao tác sau khi lưu.
-`incident: null` cho biết kho xử lý sự cố không khả dụng.
+`incident: null` cho biết kho xử lý sự cố không khả dụng. `detected_at` là thời
+điểm log bất thường đầu tiên của đợt, có thể thiếu ở bản ghi cũ. Thao tác đóng
+không đổi mốc này khi người dùng chỉnh khoảng bằng chứng.
+
+### `GET /clusters/{cluster_id}/episodes`
+
+Cần Bearer JWT admin. Trả `{ current, history, next_before }`. `current` theo
+cùng quy tắc với Incident View. `history` chứa các đợt đã đóng trước đợt hiện tại,
+giảm dần theo số thứ tự đợt. `limit` mặc định 20, tối đa 50. Nếu `next_before`
+khác `null`, truyền giá trị đó vào `before` để đọc trang tiếp theo.
+
+### `GET /clusters/{cluster_id}/episodes/{episode_id}/evidence`
+
+Cần Bearer JWT admin. Đọc bằng chứng của đợt hiện tại hoặc đợt đã đóng của chính
+cụm đó. Khoảng bằng chứng dùng cận `[window_from, window_to)`, giới hạn thêm bởi
+lần đóng trước và lần đóng của đợt đang xem. Đọc tối đa 100 cửa sổ, 50 log mẫu
+và kiểm tra tối đa 5 trace mẫu qua Jaeger. Trả
+`{ window_from, window_to, logs, missing_logs, traces, incomplete, truncated }`. Log đã qua retention
+được tính vào `missing_logs` khi còn tham chiếu. Điểm lịch sử cũ có thể thiếu
+tham chiếu. Trace có `trace_id` và `status` là `available`, `not_found`,
+`unavailable` hoặc `unconfigured`.
+
+Hai API trả 404 nếu ID không tồn tại hoặc đợt không thuộc cụm, và 503 nếu kho
+dữ liệu chưa khả dụng.
 
 ### `PATCH /clusters/{cluster_id}`
 

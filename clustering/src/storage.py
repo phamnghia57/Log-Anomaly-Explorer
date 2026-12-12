@@ -3,6 +3,13 @@ import os
 
 from ingestion.src.storage import OpenSearchLogStore, StorageError, build_store
 
+EPISODE_SAMPLE_LIMIT = 50
+EPISODE_WINDOW_LIMIT = 100
+EPISODE_HISTORY_FIELDS = {
+    "evidence_refs": {"type": "object", "enabled": False},
+    "evidence_truncated": {"type": "boolean", "index": False},
+}
+
 
 class OpenSearchStore:
     def __init__(self, log_store=None):
@@ -42,7 +49,7 @@ class OpenSearchStore:
 
         # cluster-history-schema.json: 1 diem/chu ky/cum, KHONG upsert (khac
         # `clusters` o tren) - dung ve xu huong score theo thoi gian.
-        evidence_fields = {key: {"type": "date"} for key in ("first_seen", "last_seen")}
+        evidence_fields = {key: {"type": "date"} for key in ("first_seen", "last_seen")} | EPISODE_HISTORY_FIELDS
         history_fields = {"cluster_id": {"type": "keyword"}, "status": {"type": "keyword"},
                            "score": {"type": "double"}, "recorded_at": {"type": "date"},
                            **evidence_fields}
@@ -141,10 +148,15 @@ class OpenSearchStore:
             raise StorageError(f"write_cluster failed: {exc}") from exc
 
     @staticmethod
-    def _history_point(record, recorded_at):
+    def _history_point(record, recorded_at, evidence_by_id=None):
         point = {name: record[name] for name in ("cluster_id", "score", "status")}
         point.update({name: record[name] for name in ("first_seen", "last_seen") if name in record})
         point["recorded_at"] = recorded_at
+        if evidence_by_id is not None:
+            log_ids = record.get("log_ids", [])
+            refs = [evidence_by_id[log_id] for log_id in log_ids[:EPISODE_SAMPLE_LIMIT] if log_id in evidence_by_id]
+            point["evidence_refs"] = refs
+            point["evidence_truncated"] = len(refs) < len(log_ids)
         return point
 
     def write_history(self, record, recorded_at):
@@ -155,11 +167,11 @@ class OpenSearchStore:
         except Exception as exc:
             raise StorageError(f"write_history failed: {exc}") from exc
 
-    def write_cycle(self, records, recorded_at):
+    def write_cycle(self, records, recorded_at, *, evidence_by_id=None):
         body = []
         for record in records:
             body.extend(({"index": {"_index": self.clusters, "_id": record["cluster_id"]}}, record,
-                         {"index": {"_index": self.history}}, self._history_point(record, recorded_at)))
+                         {"index": {"_index": self.history}}, self._history_point(record, recorded_at, evidence_by_id)))
         if not body:
             return
         try:
@@ -168,6 +180,26 @@ class OpenSearchStore:
                 raise RuntimeError("Incomplete cycle write")
         except Exception as exc:
             raise StorageError(f"write_cycle failed: {exc}") from exc
+
+    def episode_evidence_points(self, cluster_id, window_from, window_to):
+        body = {
+            "size": EPISODE_WINDOW_LIMIT + 1,
+            "_source": ["evidence_refs", "evidence_truncated"],
+            "query": {"bool": {"filter": [
+                {"term": {"cluster_id": cluster_id}},
+                {"range": {"first_seen": {"lt": window_to}}},
+                {"range": {"last_seen": {"gte": window_from}}},
+            ]}},
+            "sort": [{"recorded_at": {"order": "desc", "unmapped_type": "date"}}],
+        }
+        try:
+            response = self.client.search(index=self.history, body=body, ignore_unavailable=True)
+            if response.get("timed_out") or response.get("_shards", {}).get("failed"):
+                raise StorageError("incomplete episode evidence search")
+            hits = response["hits"]["hits"]
+            return [hit["_source"] for hit in hits[:EPISODE_WINDOW_LIMIT]], len(hits) > EPISODE_WINDOW_LIMIT
+        except Exception as exc:
+            raise StorageError("cannot read episode evidence") from exc
 
     def delete_history_before(self, cutoff):
         """Delete only history points strictly older than an ISO-8601 cutoff."""
