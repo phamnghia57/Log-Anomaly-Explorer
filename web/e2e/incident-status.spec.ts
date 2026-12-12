@@ -8,7 +8,7 @@ const windowTo = "2026-12-05T10:01:00Z";
 async function mockIncidentStatus(page: Page, incident: IncidentEpisode | null) {
   const actions: IncidentAction[] = [];
   await page.route("**/api/**", (route) => {
-    const { pathname } = new URL(route.request().url());
+    const { pathname, searchParams } = new URL(route.request().url());
     if (pathname === "/api/auth/refresh") {
       return route.fulfill({ json: {
         token: "status-test",
@@ -17,7 +17,7 @@ async function mockIncidentStatus(page: Page, incident: IncidentEpisode | null) 
       } });
     }
     if (pathname.endsWith("/conversation")) {
-      return route.fulfill({ json: { cluster_id: clusterId, messages: [] } });
+      return route.fulfill({ json: { cluster_id: clusterId, episode_id: searchParams.get("episode_id") ?? undefined, messages: [] } });
     }
     if (pathname.endsWith("/history")) {
       return route.fulfill({ json: { cluster_id: clusterId, points: [] } });

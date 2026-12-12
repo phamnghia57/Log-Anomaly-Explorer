@@ -36,7 +36,7 @@ test("switches between the current and closed episodes without mixing actions or
       case `/api/clusters/${clusterId}/history`:
         return route.fulfill({ json: { points: [] } });
       case `/api/assistant/clusters/${clusterId}/conversation`:
-        return route.fulfill({ json: { cluster_id: clusterId, messages: [] } });
+        return route.fulfill({ json: { cluster_id: clusterId, episode_id: url.searchParams.get("episode_id") ?? undefined, messages: [] } });
       case `/api/clusters/${clusterId}/episodes`:
         return route.fulfill({ json: url.searchParams.get("before") === "2"
           ? { current, history: [first], next_before: null } : { current, history: [other], next_before: 2 } });
@@ -83,7 +83,10 @@ test("switches between the current and closed episodes without mixing actions or
   await expect(timeline.getByText("Sự cố thật")).toBeVisible();
   await expect(timeline.getByText("Original failure")).toBeVisible();
   await expect(page.getByRole("button", { name: "Đóng sự cố", exact: true })).toHaveCount(0);
-  await expect(page.getByRole("region", { name: "Điều tra với AI Assistant" })).toHaveCount(0);
+  const assistant = page.getByRole("region", { name: "Điều tra với AI Assistant" });
+  await expect(assistant.getByText(/Hội thoại theo đợt #1/)).toBeVisible();
+  await expect(assistant.getByText("Đợt đã đóng · Chỉ đọc")).toBeVisible();
+  await expect(assistant.getByRole("button", { name: "Gửi câu hỏi" })).toHaveCount(0);
   await page.getByText("Bằng chứng của đợt", { exact: true }).click();
   await expect(page.getByText(/Không tìm thấy trace, có thể đã hết hạn/)).toBeVisible();
   await expect(page.getByText(/Không còn đọc được 1 log/)).toBeVisible();

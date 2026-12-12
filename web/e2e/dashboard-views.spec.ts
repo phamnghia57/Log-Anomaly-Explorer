@@ -865,7 +865,9 @@ test("moves the current episode through triage and returns it when a new episode
     incidents.set("c1", incident);
     return route.fulfill({ json: incident });
   });
-  await page.route("**/api/assistant/clusters/c1/conversation", (route) => route.fulfill({ json: { messages: [] } }));
+  await page.route(/\/api\/assistant\/clusters\/c1\/conversation(?:\?.*)?$/, (route) => route.fulfill({ json: {
+    cluster_id: "c1", episode_id: new URL(route.request().url()).searchParams.get("episode_id") ?? undefined, messages: [],
+  } }));
   await page.goto("/?view=table");
   await turnOffAutoRefresh(page);
   const table = page.getByRole("table", { name: "Bảng cụm bất thường" });

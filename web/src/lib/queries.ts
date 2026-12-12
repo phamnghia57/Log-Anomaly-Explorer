@@ -1,6 +1,5 @@
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
-  type AssistantStreamEvent,
   type SearchParams,
   type ClusterRecord,
   type IncidentAction,
@@ -16,8 +15,6 @@ import {
   searchLogs,
   searchAggregations,
   getSystemHealth,
-  sendAssistantMessage,
-  streamAssistantMessage,
   updateIncident,
 } from "./api";
 import { ApiError } from "./api-base";
@@ -151,30 +148,10 @@ export function assistantConversationKey(clusterId: string, episodeId?: string) 
   return ["assistant-conversation", clusterId, episodeId === undefined ? "cluster" : "episode", episodeId] as const;
 }
 
-export function useAssistantConversation(clusterId: string, episodeId?: string, enabled = true) {
+export function useAssistantConversation(clusterId: string, episodeId?: string) {
   return useQuery({
     queryKey: assistantConversationKey(clusterId, episodeId),
     queryFn: ({ signal }) => getAssistantConversation(clusterId, signal, episodeId),
-    enabled,
     refetchOnMount: "always",
-  });
-}
-
-// `onEvent` co thi dung ban streaming (chu hien dan tung doan); khong co thi
-// giu nguyen ban JSON cu - cung mot endpoint, xem api.ts.
-export function useSendAssistantMessage(
-  clusterId: string, onEvent?: (event: AssistantStreamEvent) => void,
-) {
-  const queryClient = useQueryClient();
-  return useMutation({
-    mutationFn: ({ message, signal }: { message: string; signal?: AbortSignal }) =>
-      onEvent
-        ? streamAssistantMessage(clusterId, message, onEvent, signal)
-        : sendAssistantMessage(clusterId, message, signal),
-    // Ghi thang vao cache thay vi invalidate+refetch: response da la TOAN BO
-    // hoi thoai moi nhat (xem api-contract.md), khong can goi lai GET.
-    onSuccess: (conversation) => {
-      queryClient.setQueryData(assistantConversationKey(clusterId), conversation);
-    },
   });
 }

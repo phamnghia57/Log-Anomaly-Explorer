@@ -247,11 +247,12 @@ export function ClusterDetailPage() {
               )}
             </section>
 
-            <Suspense fallback={<Skeleton className="h-[28rem]" />}>
-              <AssistantPanel clusterId={cluster.cluster_id} episodeStartedAt={cluster.incident?.window_from} />
-            </Suspense>
           </>
         )}
+        {cluster && <Suspense fallback={<Skeleton className="h-[28rem]" />}>
+          <AssistantPanel key={cluster.cluster_id} clusterId={cluster.cluster_id}
+            episode={archived ?? cluster.incident ?? undefined} archived={Boolean(archived)} />
+        </Suspense>}
       </div>
     </AppShell>
   );
