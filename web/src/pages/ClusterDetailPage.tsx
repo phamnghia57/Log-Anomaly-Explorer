@@ -4,6 +4,8 @@ import { useCluster, useClusterHistory } from "@/lib/queries";
 import { formatDateTime } from "@/lib/format";
 import { getJaegerTraceUrl } from "@/lib/api";
 import { AppShell } from "@/components/layout/AppShell";
+import { readAutoRefresh } from "@/components/dashboard/auto-refresh";
+import { clusterLogCount } from "@/components/dashboard/cluster-views/types";
 import { ClusterStatusBadge } from "@/components/StatusBadge";
 import { CopyValue } from "@/components/CopyValue";
 import { LogTable } from "@/components/LogTable";
@@ -38,8 +40,11 @@ export function ClusterDetailPage() {
   const [showAllTraces, setShowAllTraces] = useState(false);
   const [logsLimit, setLogsLimit] = useState(LOGS_PAGE_SIZE);
 
-  const { data: cluster, isLoading, isError, error, isFetching } = useCluster(id, logsLimit);
-  const { data: history } = useClusterHistory(id);
+  // Dung chung lua chon tu lam moi voi Dashboard (ke ca "Tat").
+  const [autoRefreshMs] = useState(readAutoRefresh);
+
+  const { data: cluster, isLoading, isError, error } = useCluster(id, logsLimit, autoRefreshMs);
+  const { data: history } = useClusterHistory(id, autoRefreshMs);
 
   return (
     <AppShell title="Incident View" pageScroll>
@@ -86,7 +91,7 @@ export function ClusterDetailPage() {
                   <div>
                     <dt className="text-xs uppercase tracking-wide text-muted-foreground">Logs liên quan</dt>
                     <dd className="mt-1 text-xl font-semibold">
-                      {cluster.logs?.length ?? cluster.log_ids?.length ?? 0}
+                      {clusterLogCount(cluster)}
                     </dd>
                   </div>
                   <div>
@@ -181,14 +186,11 @@ export function ClusterDetailPage() {
                     <Button
                       variant="outline"
                       size="sm"
-                      disabled={isFetching}
                       onClick={() =>
                         setLogsLimit((current) => Math.min(current + LOGS_PAGE_SIZE, LOGS_MAX))
                       }
                     >
-                      {isFetching
-                        ? "Đang tải…"
-                        : `Tải thêm ${Math.min(LOGS_PAGE_SIZE, cluster.logs_total - logsLimit)} log`}
+                      {`Tải thêm ${Math.min(LOGS_PAGE_SIZE, cluster.logs_total - logsLimit)} log`}
                     </Button>
                   ) : (
                     <p className="text-xs text-muted-foreground">

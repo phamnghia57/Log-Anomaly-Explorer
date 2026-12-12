@@ -34,7 +34,7 @@ frontend (không có API route/BFF).
   "Tracing / Jaeger" bên dưới), và panel **"Điều tra với AI Assistant"** — hỏi đáp về nguyên
   nhân/cách sửa, AI tự tra cứu dữ liệu thật (xem `query-api/README.md` mục "AI Assistant").
 - **Search log** (`/search`) — lọc theo `service`, `trace_id`, từ khoá, thời gian; đồng bộ 2 chiều
-  với URL (`?trace_id=...`) để có thể deep-link/chia sẻ link kết quả.
+  với URL (mọi bộ lọc và `page`, 100 log/trang) để có thể deep-link/chia sẻ link kết quả.
 
 ## Hợp đồng đang tuân theo
 
