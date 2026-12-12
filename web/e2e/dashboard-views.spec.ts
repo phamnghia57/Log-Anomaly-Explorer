@@ -825,7 +825,7 @@ test("renders service-by-pattern cells from the highest-scoring clusters and rep
   await expect(heatmap.getByLabel("Không có cụm")).toHaveText("—");
 
   await winner.hover();
-  const tooltip = page.getByRole("tooltip");
+  const tooltip = page.getByRole("tooltip").filter({ hasText: "Trạng thái Anomalous" });
   await expect(tooltip).toContainText("Timeout");
   await expect(tooltip).toContainText("Trạng thái Anomalous");
   await expect(tooltip).toContainText("Score 8.50");

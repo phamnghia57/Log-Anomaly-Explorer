@@ -159,7 +159,15 @@ export function LogTable({
                   data-index={vRow.index}
                   ref={virtualizer.measureElement}
                   style={{ position: "absolute", top: 0, left: 0, width: "100%", transform: `translateY(${vRow.start - (pageScroll ? scrollMargin : 0)}px)` }}
-                  className={cn(pageScroll && INCIDENT_LOG_COLUMNS, hasDetail(row.original) && "cursor-pointer")}
+                  className={cn(pageScroll && INCIDENT_LOG_COLUMNS, hasDetail(row.original) && "cursor-pointer focus-visible:outline focus-visible:outline-2 focus-visible:outline-ring")}
+                  tabIndex={hasDetail(row.original) ? 0 : undefined}
+                  onKeyDown={(event) => {
+                    if (event.target !== event.currentTarget || !hasDetail(row.original)) return;
+                    if (event.key === "Enter" || event.key === " ") {
+                      event.preventDefault();
+                      setActiveLog(row.original);
+                    }
+                  }}
                   onClick={() => hasDetail(row.original) && setActiveLog(row.original)}
                 >
                   {row.getVisibleCells().map((cell) => (
