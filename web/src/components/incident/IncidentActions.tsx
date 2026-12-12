@@ -5,11 +5,8 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import type { IncidentDisposition, IncidentEpisode } from "@/lib/api";
 import { ApiError } from "@/lib/api-base";
-import { formatDateTime } from "@/lib/format";
 import { useUpdateIncident } from "@/lib/queries";
-
-const STATUS = { open: "Chưa tiếp nhận", acknowledged: "Đã tiếp nhận", resolved: "Đã đóng" };
-const DISPOSITION = { confirmed_incident: "Sự cố thật", false_positive: "Báo động giả" };
+import { IncidentTimeline } from "./IncidentTimeline";
 
 function localDateInput(timestamp: string) {
   const date = new Date(timestamp);
@@ -36,7 +33,7 @@ export function IncidentActions({ clusterId, incident }: { clusterId: string; in
   } | null>(null);
   const [invalidWindow, setInvalidWindow] = useState(false);
 
-  if (!incident) return <p className="mt-4 text-sm text-muted-foreground">Chưa tải được trạng thái xử lý sự cố.</p>;
+  if (!incident) return null;
   const staleDraft = draft !== null && (draft.episodeId !== incident.episode_id || incident.status === "resolved");
   const error = mutation.error instanceof ApiError && mutation.error.status === 409
     ? "Trạng thái sự cố đã thay đổi. Hãy kiểm tra lại đợt xử lý."
@@ -60,15 +57,14 @@ export function IncidentActions({ clusterId, incident }: { clusterId: string; in
 
   return (
     <section className="mt-5 space-y-2 border-t pt-4" aria-label="Xử lý sự cố">
-      <div className="flex flex-wrap items-center gap-2">
-        <p className="mr-auto text-sm font-medium">{STATUS[incident.status]}</p>
-        {incident.status === "open" && (
-          <Button size="sm" variant="outline" disabled={mutation.isPending}
-            onClick={() => mutation.mutate({ action: "acknowledge", episode_id: incident.episode_id })}>
-            Tiếp nhận
-          </Button>
-        )}
-        {incident.status !== "resolved" && (
+      {incident.status !== "resolved" && (
+        <div className="flex flex-wrap items-center gap-2">
+          {incident.status === "open" && (
+            <Button size="sm" variant="outline" disabled={mutation.isPending}
+              onClick={() => mutation.mutate({ action: "acknowledge", episode_id: incident.episode_id })}>
+              Tiếp nhận
+            </Button>
+          )}
           <Button size="sm" disabled={mutation.isPending} onClick={() => {
             mutation.reset();
             setInvalidWindow(false);
@@ -79,19 +75,9 @@ export function IncidentActions({ clusterId, incident }: { clusterId: string; in
           }}>
             Đóng sự cố
           </Button>
-        )}
-      </div>
-      <p className="text-xs text-muted-foreground">
-        {formatDateTime(incident.window_from)} – {formatDateTime(incident.window_to)}
-      </p>
-      {incident.acknowledged_at && <p className="text-xs text-muted-foreground">
-        {incident.acknowledged_by} tiếp nhận lúc {formatDateTime(incident.acknowledged_at)}
-      </p>}
-      {incident.resolved_at && <p className="text-xs text-muted-foreground">
-        {incident.resolved_by} đóng lúc {formatDateTime(incident.resolved_at)}
-      </p>}
-      {incident.disposition && <p className="text-sm">{DISPOSITION[incident.disposition]}</p>}
-      {incident.note && <p className="whitespace-pre-wrap break-words text-sm">{incident.note}</p>}
+        </div>
+      )}
+      <IncidentTimeline episode={incident} />
       {!draft && error && <p role="alert" className="text-sm text-destructive">{error}</p>}
       <Dialog open={draft !== null} onOpenChange={(open) => {
         if (!open && !mutation.isPending) setDraft(null);

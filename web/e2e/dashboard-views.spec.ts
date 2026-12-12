@@ -1,7 +1,50 @@
 import { expect, test, type Page } from "@playwright/test";
-import type { ClusterHistoryPoint } from "../src/lib/api";
+import type { ClusterHistoryPoint, ClusterRecord, IncidentAction, IncidentEpisode, IncidentHandling } from "../src/lib/api";
 
 const STORAGE_KEY = "lae-dashboard-cluster-view";
+
+const triagePath = /\/api\/clusters\/triage(?:\?.*)?$/;
+
+function triageResponse(clusters: ClusterRecord[], params: URLSearchParams,
+  incidents = new Map<string, IncidentEpisode>(), incidentAvailable = true) {
+  const mode = params.get("mode");
+  const rows = clusters
+    .filter((cluster) => cluster.last_seen >= (params.get("since") ?? ""))
+    .map((cluster) => {
+      const episode = incidents.get(cluster.cluster_id);
+      const handling: IncidentHandling | null = !incidentAvailable ? null : episode
+        ? { episode_id: episode.episode_id, status: episode.status, resolved_at: episode.resolved_at ?? null }
+        : cluster.status === "normal" ? null : { episode_id: cluster.cluster_id + ":1", status: "open", resolved_at: null };
+      return { ...cluster, handling };
+    })
+    .filter(({ handling }) => mode === "all" || (mode === "resolved"
+      ? handling?.status === "resolved" : handling && handling.status !== "resolved"));
+  const detectionCounts: Record<string, number> = {};
+  const serviceCounts: Record<string, number> = {};
+  const matching = rows.filter((row) => {
+    const service = row.service || "unknown";
+    const statusMatches = !params.has("status") || row.status === params.get("status");
+    const serviceMatches = !params.has("service") || service === params.get("service");
+    if (statusMatches) serviceCounts[service] = (serviceCounts[service] ?? 0) + 1;
+    if (serviceMatches) detectionCounts[row.status] = (detectionCounts[row.status] ?? 0) + 1;
+    return statusMatches && serviceMatches;
+  });
+  const field = params.get("sort") ?? (mode === "all" ? "score" : mode === "resolved" ? "resolved_at" : "last_seen");
+  const value = (row: typeof rows[number]) => field === "score" ? row.score
+    : field === "logs" ? row.logs_total ?? row.log_ids?.length ?? 0
+    : Date.parse(field === "resolved_at" ? row.handling?.resolved_at ?? "" : row.last_seen);
+  matching.sort((a, b) => {
+    const priority = mode === "needs_attention"
+      ? Number(a.handling?.status !== "open") - Number(b.handling?.status !== "open") : 0;
+    return priority || (params.get("direction") === "asc" ? 1 : -1) * (value(a) - value(b))
+      || a.cluster_id.localeCompare(b.cluster_id);
+  });
+  const offset = Number(params.get("offset") ?? 0);
+  return {
+    total: matching.length, clusters: matching.slice(offset, offset + Number(params.get("limit") ?? 25)),
+    detection_counts: detectionCounts, service_counts: serviceCounts, incident_available: incidentAvailable,
+  };
+}
 
 async function mockDashboard(page: Page, count = 14) {
   const now = Date.now();
@@ -17,8 +60,9 @@ async function mockDashboard(page: Page, count = 14) {
     log_ids: ["first", "second"],
     trace_ids: ["trace"],
   }));
-  const requests = { list: 0, history: 0 };
-  const state = { lastProcessedAt: null as string | null, failList: false };
+  const requests = { list: 0, history: 0, triage: 0 };
+  const state = { lastProcessedAt: null as string | null, failList: false, failTriage: false };
+  const incidents = new Map<string, IncidentEpisode>();
   const histories = new Map<string, ClusterHistoryPoint[]>();
   const historyRequests = new Map<string, number>();
   const historyFailures = new Set<string>();
@@ -44,7 +88,15 @@ async function mockDashboard(page: Page, count = 14) {
     })));
     return route.fulfill({ json: { cluster_id: id, points } });
   });
-  return { requests, clusters, histories, historyRequests, historyFailures, state };
+  await page.route(triagePath, (route) => {
+    requests.triage++;
+    const { searchParams } = new URL(route.request().url());
+    if (state.failTriage && searchParams.get("mode") !== "all") {
+      return route.fulfill({ status: 503, json: { error: "incident_storage_unavailable" } });
+    }
+    return route.fulfill({ json: triageResponse(clusters as ClusterRecord[], searchParams, incidents, !state.failTriage) });
+  });
+  return { requests, clusters, histories, historyRequests, historyFailures, state, incidents };
 }
 
 async function turnOffAutoRefresh(page: Page) {
@@ -441,6 +493,7 @@ for (const view of ["card", "table"]) {
     expect(historyRequests.has("c100")).toBe(false);
 
     if (view === "table") {
+      await page.getByRole("group", { name: "Trạng thái xử lý" }).getByRole("button", { name: "Tất cả" }).click();
       const scoreColumn = page.getByRole("columnheader", { name: "Score", exact: true });
       await scoreColumn.getByRole("button").click();
       await expect(scoreColumn).toHaveAttribute("aria-sort", "ascending");
@@ -490,6 +543,7 @@ test("distinguishes the zero baseline from recorded score history in Table", asy
   })));
   await page.goto("/?view=table");
   await turnOffAutoRefresh(page);
+  await page.getByRole("group", { name: "Trạng thái xử lý" }).getByRole("button", { name: "Tất cả" }).click();
   const table = page.getByRole("table", { name: "Bảng cụm bất thường" });
   const trend = (index: number) => table.getByRole("row").filter({
     has: page.getByRole("button", { name: `Mở cụm ${clusters[index - 1].signature}`, exact: true }),
@@ -756,7 +810,11 @@ test("sorts the table by score, log count and recency and opens a cluster from a
   await page.route(/\/api\/clusters(?:\?.*)?$/, (route) =>
     route.fulfill({ json: { total: clusters.length, clusters } }),
   );
+  await page.route(triagePath, (route) => route.fulfill({
+    json: triageResponse(clusters as ClusterRecord[], new URL(route.request().url()).searchParams),
+  }));
   await page.goto("/?view=table");
+  await page.getByRole("group", { name: "Trạng thái xử lý" }).getByRole("button", { name: "Tất cả" }).click();
   const table = page.getByRole("table", { name: "Bảng cụm bất thường" });
   const patterns = table.getByRole("button", { name: /^Mở cụm Pattern / });
   const score = table.getByRole("columnheader", { name: "Score", exact: true });
@@ -786,6 +844,95 @@ test("sorts the table by score, log count and recency and opens a cluster from a
   await expect(detail.getByText("c3", { exact: true })).toBeVisible();
   await page.keyboard.press("Escape");
   await expect(alerted.getByRole("button", { name: "Mở cụm Pattern 3" })).toBeFocused();
+});
+
+test("moves the current episode through triage and returns it when a new episode starts", async ({ page }) => {
+  const { clusters, requests, incidents } = await mockDashboard(page, 2);
+  const target = { ...clusters[0], status: "alerted" };
+  Object.assign(clusters[0], target);
+  const original: IncidentEpisode = {
+    episode_id: "c1:1", status: "open", window_from: target.first_seen, window_to: target.last_seen,
+  };
+  incidents.set("c1", original);
+  await page.route(/\/api\/clusters\/c1(?:\?.*)?$/, (route) => {
+    if (route.request().method() !== "PATCH") {
+      return route.fulfill({ json: { ...target, incident: incidents.get("c1"), logs: [], logs_total: 0 } });
+    }
+    const action = route.request().postDataJSON() as IncidentAction;
+    const incident: IncidentEpisode = action.action === "acknowledge"
+      ? { ...original, status: "acknowledged" }
+      : { ...original, status: "resolved", resolved_at: target.last_seen, disposition: action.disposition, note: action.note };
+    incidents.set("c1", incident);
+    return route.fulfill({ json: incident });
+  });
+  await page.route(/\/api\/assistant\/clusters\/c1\/conversation(?:\?.*)?$/, (route) => route.fulfill({ json: {
+    cluster_id: "c1", episode_id: new URL(route.request().url()).searchParams.get("episode_id") ?? undefined, messages: [],
+  } }));
+  await page.goto("/?view=table");
+  await turnOffAutoRefresh(page);
+  const table = page.getByRole("table", { name: "Bảng cụm bất thường" });
+  const row = table.getByRole("row").filter({ has: page.getByRole("button", { name: "Mở cụm Pattern 1", exact: true }) });
+  const modes = page.getByRole("group", { name: "Trạng thái xử lý" });
+  await expect(modes.getByRole("button", { name: "Cần xử lý" })).toHaveAttribute("aria-pressed", "true");
+  await expect(row).toContainText("Chưa tiếp nhận");
+  const before = requests.triage;
+  await row.getByRole("button").click();
+  await page.getByRole("link", { name: "Xem chi tiết đầy đủ" }).click();
+  await page.getByRole("button", { name: "Tiếp nhận", exact: true }).click();
+  await expect(page.getByRole("status", { name: "Trạng thái xử lý" })).toHaveText("Đã tiếp nhận");
+  await page.getByRole("button", { name: "Đóng sự cố", exact: true }).click();
+  const close = page.getByRole("dialog", { name: "Đóng sự cố" });
+  await close.getByLabel("Kết luận").selectOption("confirmed_incident");
+  await close.getByLabel("Nguyên nhân gốc hoặc lý do báo động giả").fill("Đã xác minh.");
+  await close.getByRole("button", { name: "Lưu kết luận" }).click();
+  await expect(close).toBeHidden();
+  await page.getByRole("link", { name: "Về danh sách cụm" }).click();
+  await expect(table).toBeVisible();
+  expect(requests.triage).toBeGreaterThan(before);
+  await expect(row).toHaveCount(0);
+  await modes.getByRole("button", { name: "Đã đóng" }).click();
+  await expect(row.getByRole("cell", { name: "Alerted", exact: true })).toBeVisible();
+  const badge = row.getByText("Đã đóng", { exact: true });
+  await page.setViewportSize({ width: 390, height: 844 });
+  const scroller = page.locator('[data-slot="table-container"]').filter({ has: table });
+  const width = await scroller.evaluate((el) => el.scrollWidth - el.clientWidth);
+  expect(width).toBeGreaterThan(0);
+  await badge.scrollIntoViewIfNeeded();
+  await expect(badge).toBeInViewport();
+  const colors: string[] = [];
+  for (const colorScheme of ["light", "dark"] as const) {
+    await page.emulateMedia({ colorScheme });
+    await expect(page.locator("html")).toHaveClass(new RegExp(colorScheme));
+    colors.push(await badge.evaluate((el) => getComputedStyle(el).color));
+  }
+  expect(colors[0]).not.toBe(colors[1]);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
+
+  incidents.set("c1", { ...original, episode_id: "c1:2" });
+  await page.getByRole("button", { name: "Làm mới ngay" }).click();
+  await expect(page.getByText("Không có sự cố đã đóng khớp bộ lọc.")).toBeVisible();
+  await modes.getByRole("button", { name: "Cần xử lý" }).click();
+  await expect(row).toContainText("Chưa tiếp nhận");
+});
+
+test("paginates triage, applies the service filter and keeps detection available during an incident outage", async ({ page }) => {
+  const { state } = await mockDashboard(page, 29);
+  await page.goto("/?view=table");
+  const table = page.getByRole("table", { name: "Bảng cụm bất thường" });
+  await expect(table.getByRole("row")).toHaveCount(26);
+  await page.getByRole("button", { name: "Trang sau" }).click();
+  await expect(table.getByRole("row")).toHaveCount(5);
+  await expect(page.getByText("Trang 2 / 2")).toBeVisible();
+  const modes = page.getByRole("group", { name: "Trạng thái xử lý" });
+  state.failTriage = true;
+  await modes.getByRole("button", { name: "Đã đóng" }).click();
+  await expect(page.getByRole("alert")).toContainText("Danh sách xử lý chưa khả dụng.");
+  await modes.getByRole("button", { name: "Tất cả" }).click();
+  await expect(page.getByText("Trạng thái xử lý chưa khả dụng.", { exact: true })).toBeVisible();
+  await page.getByRole("button", { name: /^demo-mobile/ }).click();
+  await expect(table.getByRole("row")).toHaveCount(2);
+  await expect(table.getByRole("cell", { name: "Normal", exact: true })).toBeVisible();
+  await expect(table.getByRole("cell", { name: "Chưa khả dụng", exact: true })).toBeVisible();
 });
 
 test("renders service-by-pattern cells from the highest-scoring clusters and reports missing data", async ({ page }) => {

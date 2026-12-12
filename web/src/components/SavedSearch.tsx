@@ -26,7 +26,7 @@ export function SavedSearch({ params, onLoad }: {
       const value: unknown = JSON.parse(raw);
       if (!value || typeof value !== "object" || Array.isArray(value)) throw new Error();
       const record = value as Record<string, unknown>;
-      const allowed = ["service", "trace_id", "q", "from"] as const;
+      const allowed = ["service", "trace_id", "q", "from", "to"] as const;
       const result: SearchFormValues = {};
       for (const key of allowed) {
         if (typeof record[key] === "string") result[key] = record[key];

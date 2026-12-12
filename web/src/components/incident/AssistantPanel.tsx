@@ -1,16 +1,20 @@
 import { useEffect, useRef, useState } from "react";
 import Markdown from "react-markdown";
 import { Bot, Loader2, Search, Send, Square, User } from "lucide-react";
-import type { AssistantMessage } from "@/lib/api";
-import { useAssistantConversation, useSendAssistantMessage } from "@/lib/queries";
+import type { AssistantMessage, IncidentEpisode } from "@/lib/api";
+import { ApiError } from "@/lib/api-base";
+import { formatDateTime } from "@/lib/format";
+import { useAssistantConversation } from "@/lib/queries";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Skeleton } from "@/components/ui/skeleton";
+import { useAssistantThreads } from "./use-assistant-threads";
 
 const TOOL_LABELS: Record<string, string> = {
   get_cluster_history: "Đang xem xu hướng anomaly score…",
   search_related_logs: "Đang tìm log liên quan…",
   list_active_clusters: "Đang kiểm tra các cụm khác đang bất thường…",
+  get_trace: "Đang xem trace của đợt…",
 };
 const FOLLOW_DISTANCE = 80;
 
@@ -23,7 +27,7 @@ function assistantLink(url: string): string | undefined {
   }
 }
 
-function MessageBubble({ message }: { message: AssistantMessage }) {
+function MessageBubble({ message, isStreaming = false }: { message: AssistantMessage; isStreaming?: boolean }) {
   // role=tool: ket qua AI tu tra cuu (xem query-api/src/assistant/tools.py) -
   // hien dong trang thai ngan, khong phai bubble chat.
   if (message.role === "tool") {
@@ -40,56 +44,99 @@ function MessageBubble({ message }: { message: AssistantMessage }) {
   if (!message.content) return null;
 
   const isUser = message.role === "user";
+  const createdAt = message.created_at;
+  const hasTimestamp = typeof createdAt === "string" && Number.isFinite(Date.parse(createdAt));
   return (
     <div className={`flex gap-2 py-1.5 ${isUser ? "flex-row-reverse" : ""}`}>
       <div className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-muted">
         {isUser ? <User className="h-3.5 w-3.5" /> : <Bot className="h-3.5 w-3.5" />}
       </div>
-      <div
-        className={`min-w-0 max-w-[85%] rounded-lg px-3 py-2 text-sm [overflow-wrap:anywhere] ${
-          isUser ? "bg-primary text-primary-foreground whitespace-pre-wrap" : "bg-muted"
-        }`}
-      >
-        {isUser ? message.content : (
-          <div className="space-y-2 [&_a]:underline [&_blockquote]:border-l-2 [&_blockquote]:pl-3 [&_code]:font-mono [&_ol]:list-decimal [&_ol]:pl-5 [&_pre]:rounded-md [&_pre]:bg-background [&_pre]:p-3 [&_pre]:whitespace-pre-wrap [&_ul]:list-disc [&_ul]:pl-5">
-            <Markdown skipHtml disallowedElements={["img"]} urlTransform={assistantLink}>
-              {message.content}
-            </Markdown>
-          </div>
+      <div className="min-w-0 max-w-[85%]">
+        <div
+          className={`rounded-lg px-3 py-2 text-sm [overflow-wrap:anywhere] ${
+            isUser ? "bg-primary text-primary-foreground whitespace-pre-wrap" : "bg-muted"
+          }`}
+        >
+          {isUser ? message.content : (
+            <div className="space-y-2 [&_a]:underline [&_blockquote]:border-l-2 [&_blockquote]:pl-3 [&_code]:font-mono [&_ol]:list-decimal [&_ol]:pl-5 [&_pre]:rounded-md [&_pre]:bg-background [&_pre]:p-3 [&_pre]:whitespace-pre-wrap [&_ul]:list-disc [&_ul]:pl-5">
+              <Markdown skipHtml disallowedElements={["img"]} urlTransform={assistantLink}>
+                {message.content}
+              </Markdown>
+            </div>
+          )}
+        </div>
+        {!isStreaming && (
+          <p className={`mt-1 px-1 text-xs tabular-nums text-muted-foreground ${isUser ? "text-right" : ""}`}>
+            {hasTimestamp ? <time dateTime={createdAt}>{formatDateTime(createdAt)}</time> : "Không rõ thời điểm"}
+          </p>
         )}
       </div>
     </div>
   );
 }
 
-// Panel dieu tra & de xuat cach sua voi AI Assistant (dong vai tro giong
-// Elastic Observability AI Assistant, thu gon - xem api-contract.md muc
-// "AI Assistant"). Hoi thoai duoc luu theo cluster_id, mo lai Incident View
-// van thay lai cau hoi/tra loi cu.
-export function AssistantPanel({ clusterId }: { clusterId: string }) {
-  const [draft, setDraft] = useState("");
-  // Cau tra loi dang chay ve tung doan (SSE) - chi ton tai trong luc cho, xong
-  // thi hoi thoai day du tu response ghi vao cache va phan nay khong render nua.
-  const [streaming, setStreaming] = useState<{ text: string; tool: string | null }>({
-    text: "", tool: null,
-  });
-  const { data, isLoading, isError } = useAssistantConversation(clusterId);
-  const mutation = useSendAssistantMessage(clusterId, (event) => {
-    setStreaming((current) => ({
-      text: event.delta ? current.text + event.delta : current.text,
-      tool: event.tool ?? current.tool,
-    }));
-  });
+export function AssistantPanel({ clusterId, episode, archived = false }: {
+  clusterId: string; episode?: IncidentEpisode; archived?: boolean;
+}) {
+  const threads = useAssistantThreads(clusterId);
+  const episodeId = episode?.episode_id;
+  const [mode, setMode] = useState({ episodeId, legacy: false });
+  if (mode.episodeId !== episodeId) setMode({ episodeId, legacy: false });
+  const legacy = mode.episodeId === episodeId && mode.legacy;
+  const timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone;
+
+  return (
+    <section aria-labelledby="assistant-heading" className="flex min-w-0 flex-col rounded-xl border bg-card">
+      <div className="space-y-2 border-b px-4 py-2.5">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <h2 id="assistant-heading" className="flex items-center gap-1.5 text-sm font-semibold text-muted-foreground">
+            <Bot className="h-4 w-4 shrink-0" />
+            Điều tra với AI Assistant
+          </h2>
+          <Button type="button" variant="outline" size="sm" onClick={() => setMode({ episodeId, legacy: !legacy })}>
+            {legacy ? "Về hội thoại theo đợt" : "Lịch sử hội thoại của cụm"}
+          </Button>
+        </div>
+        {legacy ? <p className="text-xs text-muted-foreground">Hội thoại của cụm · Chỉ đọc</p>
+          : episode && (
+            <div className="space-y-1 text-xs text-muted-foreground">
+              <p>Hội thoại theo đợt{episode.episode !== undefined ? ` #${episode.episode}` : ""} ·{" "}
+                <span className="break-all font-mono">{episode.episode_id}</span></p>
+              <p>Đợt đang xem bắt đầu lúc <time dateTime={episode.window_from}>{formatDateTime(episode.window_from)}</time>
+                {" "}đến <time dateTime={episode.window_to}>{formatDateTime(episode.window_to)}</time>
+                {timeZone && ` (${timeZone})`}
+              </p>
+              {(archived || episode.status === "resolved") && <p>Đợt đã đóng · Chỉ đọc</p>}
+            </div>
+          )}
+      </div>
+      {legacy || episode ? (
+        <AssistantThread key={legacy ? "cluster" : `episode:${episodeId}`} clusterId={clusterId}
+          episodeId={legacy ? undefined : episodeId} threads={threads}
+          readOnly={legacy || archived || episode?.status === "resolved"} />
+      ) : (
+        <p role="status" className="p-4 text-sm text-muted-foreground">
+          Chưa xác định được đợt hiện tại. Bạn có thể đọc lịch sử hội thoại của cụm.
+        </p>
+      )}
+    </section>
+  );
+}
+
+function AssistantThread({ clusterId, episodeId, threads, readOnly }: {
+  clusterId: string;
+  episodeId?: string;
+  threads: ReturnType<typeof useAssistantThreads>;
+  readOnly: boolean;
+}) {
+  const { data, isLoading, isError, isFetching, refetch } = useAssistantConversation(clusterId, episodeId);
+  const { draft, turn, error } = threads.get(episodeId);
   const bottomRef = useRef<HTMLDivElement>(null);
   const followFromScrollY = useRef<number | null>(null);
-  // AbortController cho nut "Dung": cho phep nguoi dung huy cau hoi dang cho
-  // (vd. model dong reasoning suy luan qua lau) de hoi lai cau khac, thay vi
-  // phai cho den khi request cu tu ket thuc.
-  const controllerRef = useRef<AbortController | null>(null);
-  const pendingTextRef = useRef("");
-
   const messages = data?.messages ?? [];
-  const isAbortError = mutation.error instanceof DOMException && mutation.error.name === "AbortError";
+  const conflict = error instanceof ApiError && error.status === 409;
+  const pending = Boolean(turn);
+  const composerDisabled = pending || isLoading || isError || conflict;
 
   useEffect(() => {
     const updateFollowLatest = () => {
@@ -116,58 +163,31 @@ export function AssistantPanel({ clusterId }: { clusterId: string }) {
 
     bottom.scrollIntoView({ block: "end" });
     followFromScrollY.current = window.scrollY;
-  }, [messages.length, mutation.isPending, streaming.text]);
-
-  // Loi that (khong phai tu nguoi dung bam Dung): tra lai noi dung da go,
-  // tranh nguoi dung phai go lai tu dau khi muon thu lai (vd. timeout voi
-  // cau hoi phuc tap - xem AZURE_OPENAI_TIMEOUT_SECONDS/ASSISTANT_MAX_TOOL_ROUNDS).
-  useEffect(() => {
-    if (mutation.isError && !isAbortError && pendingTextRef.current) {
-      setDraft(pendingTextRef.current);
-      pendingTextRef.current = "";
-    }
-  }, [mutation.isError, isAbortError]);
+  }, [messages.length, pending, turn?.text]);
 
   const handleSend = () => {
     const text = draft.trim();
-    if (!text || mutation.isPending) return;
+    if (!text || !episodeId || readOnly || composerDisabled) return;
     followFromScrollY.current = window.scrollY;
-    setDraft("");
-    setStreaming({ text: "", tool: null });
-    pendingTextRef.current = text;
-    const controller = new AbortController();
-    controllerRef.current = controller;
-    mutation.mutate({ message: text, signal: controller.signal });
-  };
-
-  const handleStop = () => {
-    controllerRef.current?.abort();
-    // Tra lai noi dung da go de nguoi dung khong phai nhap lai tu dau.
-    setDraft(pendingTextRef.current);
+    void threads.send(episodeId, text);
   };
 
   return (
-    <div ref={bottomRef} className="flex min-w-0 flex-col rounded-xl border bg-card">
-      <div className="border-b px-4 py-2.5">
-        <h2 className="flex items-center gap-1.5 text-sm font-semibold text-muted-foreground">
-          <Bot className="h-4 w-4" />
-          Điều tra với AI Assistant
-        </h2>
-      </div>
-
+    <div ref={bottomRef} className="min-w-0">
       <div className="min-w-0 px-4">
         {isLoading && <Skeleton className="my-3 h-16" />}
 
         {isError && (
-          <p className="py-6 text-center text-xs text-muted-foreground">
-            Không tải được hội thoại trước đó — vẫn có thể hỏi câu mới bên dưới.
-          </p>
+          <div role="alert" className="flex flex-wrap items-center gap-2 py-4 text-sm text-destructive">
+            <p>Không tải được hội thoại này.</p>
+            <Button type="button" variant="outline" size="sm" disabled={isFetching}
+              onClick={() => void refetch()}>Thử tải lại hội thoại</Button>
+          </div>
         )}
 
-        {!isLoading && messages.length === 0 && !mutation.isPending && (
+        {!isLoading && !isError && messages.length === 0 && !pending && (
           <p className="py-6 text-center text-sm text-muted-foreground">
-            Hỏi AI Assistant về nguyên nhân và cách sửa lỗi của cụm này — ví dụ
-            "Lỗi này do đâu?" hoặc "Có service nào khác bị ảnh hưởng không?".
+            {episodeId === undefined ? "Không có tin nhắn đã lưu theo cụm." : "Đợt này chưa có tin nhắn."}
           </p>
         )}
 
@@ -179,26 +199,28 @@ export function AssistantPanel({ clusterId }: { clusterId: string }) {
           ))}
         </div>
 
-        {mutation.isPending && (
+        {turn && (
           <>
-            {streaming.tool && (
+            {turn.tool && (
               <MessageBubble
-                message={{ role: "tool", content: null, created_at: "", name: streaming.tool }}
+                message={{ role: "tool", content: null, created_at: "", name: turn.tool }}
               />
             )}
-            {streaming.text && (
+            {turn.text && (
               <MessageBubble
-                message={{ role: "assistant", content: streaming.text, created_at: "" }}
+                isStreaming
+                message={{ role: "assistant", content: turn.text, created_at: "" }}
               />
             )}
             <div className="flex items-center justify-between gap-2 py-2 text-xs text-muted-foreground">
               <span className="flex items-center gap-2">
                 <Loader2 className="h-3 w-3 animate-spin" />
-                {streaming.text
+                {turn.text
                   ? "AI đang trả lời…"
                   : "AI đang điều tra… (có thể mất đến 1–2 phút với câu hỏi cần tra cứu thêm)"}
               </span>
-              <Button variant="ghost" size="sm" className="h-6 gap-1 px-2 text-xs" onClick={handleStop}>
+              <Button variant="ghost" size="sm" className="h-6 gap-1 px-2 text-xs"
+                onClick={() => { if (episodeId) threads.stop(episodeId); }}>
                 <Square className="h-3 w-3" />
                 Dừng
               </Button>
@@ -206,24 +228,22 @@ export function AssistantPanel({ clusterId }: { clusterId: string }) {
           </>
         )}
 
-        {mutation.isError && !isAbortError && (
-          <div className="my-2 rounded-lg border border-destructive/30 bg-destructive/10 px-3 py-2 text-xs text-destructive">
-            <p className="font-medium">AI Assistant chưa trả lời được câu hỏi này.</p>
-            <p className="mt-0.5 text-destructive/80">
-              {mutation.error instanceof Error ? mutation.error.message : "Có lỗi, thử lại."}
-              {" "}— có thể do câu hỏi cần tra cứu nhiều, vượt quá thời gian chờ. Nội dung đã được
-              khôi phục vào ô nhập, thử hỏi ngắn gọn/cụ thể hơn rồi gửi lại.
-            </p>
+        {error && (
+          <div role="alert" className="my-2 rounded-lg border border-destructive/30 bg-destructive/10 px-3 py-2 text-sm text-destructive">
+            <p>{conflict ? "Đợt đã đóng hoặc đã thay đổi. Câu hỏi vẫn được giữ ở đợt này."
+              : "AI Assistant chưa trả lời được câu hỏi này."}
+              {!conflict && !readOnly && " Bạn có thể thử gửi lại."}</p>
           </div>
         )}
+        {(conflict || readOnly) && draft && <p className="pb-3 text-sm whitespace-pre-wrap wrap-anywhere">Tin nháp: {draft}</p>}
 
       </div>
 
-      <div className="flex items-center gap-2 border-t p-3">
+      {!readOnly && episodeId && <div className="flex items-center gap-2 border-t p-3">
         <Input
           className="min-w-0 flex-1"
           value={draft}
-          onChange={(event) => setDraft(event.target.value)}
+          onChange={(event) => threads.setDraft(episodeId, event.target.value)}
           onKeyDown={(event) => {
             if (event.key === "Enter" && !event.shiftKey) {
               event.preventDefault();
@@ -231,17 +251,17 @@ export function AssistantPanel({ clusterId }: { clusterId: string }) {
             }
           }}
           placeholder="Hỏi về nguyên nhân, cách sửa…"
-          disabled={mutation.isPending}
+          disabled={composerDisabled}
         />
         <Button
           size="sm"
           onClick={handleSend}
-          disabled={!draft.trim() || mutation.isPending}
+          disabled={!draft.trim() || composerDisabled}
           aria-label="Gửi câu hỏi"
         >
           <Send className="h-4 w-4" />
         </Button>
-      </div>
+      </div>}
     </div>
   );
 }

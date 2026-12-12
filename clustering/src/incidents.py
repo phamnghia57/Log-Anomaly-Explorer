@@ -24,6 +24,7 @@ class IncidentRepository:
         self.clusters = clusters
         self.client = clusters.client
         self.index = f"{clusters.clusters}-incidents"
+        self._detection_mapping_ready = False
 
     def ensure_ready(self):
         fields = {name: {"type": "keyword"} for name in (
@@ -31,10 +32,16 @@ class IncidentRepository:
             "acknowledged_by", "resolved_by",
         )}
         fields.update({name: {"type": "date"} for name in (
-            "window_from", "window_to", "acknowledged_at", "resolved_at",
+            "window_from", "window_to", "acknowledged_at", "resolved_at", "detected_at",
         )})
         fields.update(episode={"type": "integer"}, note={"type": "text", "index": False})
         self.clusters._ensure_index(self.index, fields)
+        if not self._detection_mapping_ready:
+            try:
+                self.client.indices.put_mapping(index=self.index, body={"properties": {"detected_at": fields["detected_at"]}})
+            except Exception as exc:
+                raise StorageError("cannot migrate incident detection timestamp") from exc
+            self._detection_mapping_ready = True
 
     def _get(self, episode_id):
         try:
@@ -68,18 +75,113 @@ class IncidentRepository:
             episode += 1
             record = self._get(f"{cluster_id}:{episode}")
 
+        return self._open_episode(cluster, episode, evidence, cutoff), None
+
+    @staticmethod
+    def _open_episode(cluster, episode, evidence, cutoff=None):
+        cluster_id = cluster["cluster_id"]
         start = utc_timestamp(evidence["first_seen"])
         if cutoff:
             start = max(start, utc_timestamp(cutoff))
         end = utc_timestamp(evidence["last_seen"]) + timedelta(milliseconds=1)
-        return {
+        episode_data = {
             "episode_id": f"{cluster_id}:{episode}", "episode": episode,
-            "cluster_id": cluster_id, "service": cluster["service"], "signature": cluster.get("signature", ""),
+            "cluster_id": cluster_id, "service": cluster.get("service") or "unknown", "signature": cluster.get("signature", ""),
             "status": "open", "window_from": start.isoformat(), "window_to": end.isoformat(),
-        }, None
+        }
+        # Preserve the first observed evidence separately from the editable closure window.
+        if evidence.get("status") in {"anomalous", "alerted"}:
+            episode_data["detected_at"] = start.isoformat()
+        return episode_data
 
     def current(self, cluster):
         return self._current(cluster)[0]
+
+    def list_episodes(self, cluster, *, limit, before=None):
+        current = self.current(cluster)
+        until = min(before, current["episode"]) if before is not None else current["episode"]
+        filters = [
+            {"term": {"cluster_id": cluster["cluster_id"]}},
+            {"term": {"status": "resolved"}},
+            {"range": {"episode": {"lt": until}}},
+        ]
+        try:
+            result = self.client.search(index=self.index, ignore_unavailable=True, body={
+                "size": limit + 1,
+                "query": {"bool": {"filter": filters}},
+                "sort": [{"episode": {"order": "desc", "unmapped_type": "integer"}}],
+            })
+            if result.get("timed_out") or result.get("_shards", {}).get("failed"):
+                raise StorageError("incomplete incident history")
+            hits = result["hits"]["hits"]
+        except Exception as exc:
+            raise StorageError("cannot list incident episodes") from exc
+        history = [hit["_source"] for hit in hits[:limit]]
+        return {"current": current, "history": history,
+                "next_before": history[-1]["episode"] if len(hits) > limit else None}
+
+    def find_episode(self, cluster, episode_id):
+        current = self.current(cluster)
+        if episode_id == current["episode_id"]:
+            return current, True
+        record = self._get(episode_id)
+        episode = record and record["_source"]
+        if (not episode or episode["cluster_id"] != cluster["cluster_id"]
+                or episode["status"] != "resolved" or episode["episode"] >= current["episode"]):
+            return None
+        return episode, False
+
+    def episode_evidence_window(self, cluster, episode_id):
+        selection = self.find_episode(cluster, episode_id)
+        return self.evidence_bounds(selection[0]) if selection is not None else None
+
+    def evidence_bounds(self, episode):
+        # A manually widened window must not include another episode's records.
+        start = utc_timestamp(episode["window_from"])
+        end = utc_timestamp(episode["window_to"])
+        if episode["episode"] > 1:
+            previous = self._get(f'{episode["cluster_id"]}:{episode["episode"] - 1}')
+            if previous and previous["_source"].get("resolved_at"):
+                start = max(start, utc_timestamp(previous["_source"]["resolved_at"]))
+        if episode.get("resolved_at"):
+            end = min(end, utc_timestamp(episode["resolved_at"]))
+        return start, end
+
+    def current_batch(self, clusters):
+        """Read the latest persisted episode and any recurrence for one batch of clusters."""
+        if not clusters:
+            return {}
+        ids = [cluster["cluster_id"] for cluster in clusters]
+        try:
+            response = self.client.search(index=self.index, ignore_unavailable=True, body={
+                "size": len(ids),
+                "query": {"terms": {"cluster_id": ids}},
+                "collapse": {"field": "cluster_id"},
+                "sort": [{"episode": {"order": "desc", "unmapped_type": "integer"}}],
+            })
+            if response.get("timed_out") or response.get("_shards", {}).get("failed"):
+                raise StorageError("incomplete incident search")
+            latest = {hit["_source"]["cluster_id"]: hit["_source"] for hit in response["hits"]["hits"]}
+        except Exception as exc:
+            raise StorageError("cannot read current incident batch") from exc
+
+        cutoffs = {cluster_id: episode["resolved_at"] for cluster_id, episode in latest.items()
+                   if episode["status"] == "resolved"}
+        cutoffs.update({cluster["cluster_id"]: None for cluster in clusters
+                        if cluster["status"] == "normal" and cluster["cluster_id"] not in latest})
+        evidence = self.clusters.first_anomalies(cutoffs)
+        episodes = {}
+        for cluster in clusters:
+            cluster_id = cluster["cluster_id"]
+            episode = latest.get(cluster_id)
+            if episode is not None:
+                if episode["status"] == "resolved" and cluster_id in evidence:
+                    episode = self._open_episode(cluster, episode["episode"] + 1,
+                                                 evidence[cluster_id], episode["resolved_at"])
+            elif cluster["status"] != "normal" or cluster_id in evidence:
+                episode = self._open_episode(cluster, 1, cluster)
+            episodes[cluster_id] = episode
+        return episodes
 
     def apply(self, cluster, episode_id, action, actor, resolution=None):
         self.ensure_ready()

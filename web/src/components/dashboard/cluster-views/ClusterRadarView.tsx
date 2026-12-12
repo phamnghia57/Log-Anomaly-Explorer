@@ -59,12 +59,12 @@ export function ClusterRadarView({ clusters, onSelect }: ClusterViewProps) {
                       className={`group/point cursor-pointer outline-none ${CLUSTER_STATUS_STYLES[cluster.status]}`}
                       onClick={(event) => {
                         event.currentTarget.focus({ preventScroll: true });
-                        onSelect(cluster.cluster_id);
+                        onSelect(cluster.cluster_id, event.currentTarget);
                       }}
                       onKeyDown={(event) => {
                         if (event.key === "Enter" || event.key === " ") {
                           event.preventDefault();
-                          onSelect(cluster.cluster_id);
+                          onSelect(cluster.cluster_id, event.currentTarget);
                         }
                       }}
                     >
@@ -124,7 +124,7 @@ export function ClusterRadarView({ clusters, onSelect }: ClusterViewProps) {
               <li key={cluster.cluster_id}>
                 <button type="button" aria-haspopup="dialog" aria-label={`Mở cụm ${pattern}`}
                   className="block w-full cursor-pointer rounded-lg border bg-background/40 px-3 py-2 text-left hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring"
-                  onClick={() => onSelect(cluster.cluster_id)}>
+                  onClick={(event) => onSelect(cluster.cluster_id, event.currentTarget)}>
                   <span className="flex flex-wrap items-center justify-between gap-2">
                     <ClusterStatusBadge status={cluster.status} />
                     <span className="text-xs text-muted-foreground">

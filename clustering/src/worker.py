@@ -8,7 +8,7 @@ from datetime import datetime, timedelta, timezone
 from .alert import check_and_alert_batch, get_threshold
 from .anomaly_score import _parse_ts
 from .pipeline import analyze
-from .storage import OpenSearchStore, StorageError
+from .storage import EPISODE_SAMPLE_LIMIT, OpenSearchStore, StorageError
 from .incidents import IncidentRepository
 from .ml_augment import TfidfAugmenter
 from .healthcheck import ping
@@ -65,7 +65,11 @@ def main():
             logging.info("Clustering ML status: %s window_to=%s", ml_status, end.isoformat())
             check_and_alert_batch(records, window_to=end.isoformat(), store=store, incidents=incidents,
                                   on_delivery=report_delivery)
-            store.write_cycle([record for _, record in records], end.isoformat())
+            sample_ids = {log_id for _, record in records for log_id in record.get("log_ids", [])[:EPISODE_SAMPLE_LIMIT]}
+            evidence = {log["log_id"]: {"log_id": log["log_id"], "timestamp": log["timestamp"],
+                                        "trace_id": log.get("trace_id")}
+                        for log in logs if log["log_id"] in sample_ids}
+            store.write_cycle([record for _, record in records], end.isoformat(), evidence_by_id=evidence)
             cycle_seconds = time.perf_counter() - cycle_start
             if args.window_to is None:
                 store.write_heartbeat(datetime.now(timezone.utc).isoformat(), cycle_seconds=cycle_seconds,
