@@ -358,23 +358,33 @@ export interface AssistantMessage {
 
 export interface AssistantConversation {
   cluster_id: string;
+  episode_id?: string;
   messages: AssistantMessage[];
 }
 
-export function getAssistantConversation(clusterId: string, signal?: AbortSignal) {
-  return queryJson<AssistantConversation>(
-    `/assistant/clusters/${encodeURIComponent(clusterId)}/conversation`,
-    undefined, signal,
-  );
+function validateConversation(body: AssistantConversation, clusterId: string, episodeId?: string): AssistantConversation {
+  if (body?.cluster_id !== clusterId || body.episode_id !== episodeId || !Array.isArray(body.messages)) {
+    throw new ApiError("Phản hồi không khớp với hội thoại đang yêu cầu.", 502);
+  }
+  return body;
 }
 
-export function sendAssistantMessage(
-  clusterId: string, message: string, signal?: AbortSignal,
-): Promise<AssistantConversation> {
-  return queryJson<AssistantConversation>(
-    `/assistant/clusters/${encodeURIComponent(clusterId)}/conversation/messages`,
-    undefined, signal, { message },
+export async function getAssistantConversation(clusterId: string, signal?: AbortSignal, episodeId?: string) {
+  const body = await queryJson<AssistantConversation>(
+    `/assistant/clusters/${encodeURIComponent(clusterId)}/conversation`,
+    { episode_id: episodeId }, signal,
   );
+  return validateConversation(body, clusterId, episodeId);
+}
+
+export async function sendAssistantMessage(
+  clusterId: string, message: string, signal?: AbortSignal, episodeId?: string,
+): Promise<AssistantConversation> {
+  const body = await queryJson<AssistantConversation>(
+    `/assistant/clusters/${encodeURIComponent(clusterId)}/conversation/messages`,
+    { episode_id: episodeId }, signal, { message },
+  );
+  return validateConversation(body, clusterId, episodeId);
 }
 
 // Event tra ve dan trong luc AI con dang tra loi: `delta` la doan chu vua sinh
@@ -420,13 +430,14 @@ async function readConversationStream(
 // Cung endpoint voi sendAssistantMessage, chi khac header Accept (xem
 // api-contract.md muc "AI Assistant"): tra ve chu dan tung doan thay vi doi het
 // luot moi thay gi. Ket qua cuoi cung giong het ban JSON.
-export function streamAssistantMessage(
+export async function streamAssistantMessage(
   clusterId: string, message: string,
-  onEvent: (event: AssistantStreamEvent) => void, signal?: AbortSignal,
+  onEvent: (event: AssistantStreamEvent) => void, signal?: AbortSignal, episodeId?: string,
 ): Promise<AssistantConversation> {
-  return queryJson<AssistantConversation>(
+  const body = await queryJson<AssistantConversation>(
     `/assistant/clusters/${encodeURIComponent(clusterId)}/conversation/messages`,
-    undefined, signal, { message }, "POST",
+    { episode_id: episodeId }, signal, { message }, "POST",
     (response) => readConversationStream(response, onEvent),
   );
+  return validateConversation(body, clusterId, episodeId);
 }

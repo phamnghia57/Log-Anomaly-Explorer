@@ -147,11 +147,16 @@ export function useSystemHealth() {
   });
 }
 
-export function useAssistantConversation(clusterId: string | undefined) {
+export function assistantConversationKey(clusterId: string, episodeId?: string) {
+  return ["assistant-conversation", clusterId, episodeId === undefined ? "cluster" : "episode", episodeId] as const;
+}
+
+export function useAssistantConversation(clusterId: string, episodeId?: string, enabled = true) {
   return useQuery({
-    queryKey: ["assistant-conversation", clusterId],
-    queryFn: ({ signal }) => getAssistantConversation(clusterId as string, signal),
-    enabled: Boolean(clusterId),
+    queryKey: assistantConversationKey(clusterId, episodeId),
+    queryFn: ({ signal }) => getAssistantConversation(clusterId, signal, episodeId),
+    enabled,
+    refetchOnMount: "always",
   });
 }
 
@@ -169,7 +174,7 @@ export function useSendAssistantMessage(
     // Ghi thang vao cache thay vi invalidate+refetch: response da la TOAN BO
     // hoi thoai moi nhat (xem api-contract.md), khong can goi lai GET.
     onSuccess: (conversation) => {
-      queryClient.setQueryData(["assistant-conversation", clusterId], conversation);
+      queryClient.setQueryData(assistantConversationKey(clusterId), conversation);
     },
   });
 }
