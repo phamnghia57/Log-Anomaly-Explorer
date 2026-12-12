@@ -21,7 +21,7 @@ export function ExportLogs({ logs, total }: { logs: StructuredLog[]; total: numb
         Xuất log đang hiển thị (JSON)
       </button>
       {total > logs.length && (
-        <span className="text-muted-foreground">Chỉ xuất {logs.length} trong {total} kết quả đã tải.</span>
+        <span className="text-muted-foreground">Chỉ xuất {logs.length} log ở trang này trong {total} kết quả.</span>
       )}
     </div>
   );
