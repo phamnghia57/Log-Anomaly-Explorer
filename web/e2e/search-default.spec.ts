@@ -31,7 +31,7 @@ test("opens Search log with recent results and applies and clears a trace deep l
   await expect(page.getByText(log.message, { exact: true })).toBeVisible();
   await expect(page.getByRole("region", { name: "Phân bố log theo thời gian" })).toBeVisible();
   // Leaving both bounds unset uses the Query API's last-24-hours default.
-  expect([...requests[0]]).toEqual([]);
+  expect(Object.fromEntries(requests[0])).toEqual({ limit: "100", offset: "0" });
 
   const latestRow = page.getByRole("row").filter({ hasText: log.message });
   await latestRow.getByRole("button", { name: traceId.slice(0, 12) }).click();

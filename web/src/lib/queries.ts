@@ -53,13 +53,14 @@ export function useClusteringHeartbeat(refetchIntervalMs: number | false) {
   });
 }
 
-export function useCluster(clusterId: string | undefined, logsLimit?: number) {
+export function useCluster(clusterId: string | undefined, logsLimit?: number, refetchIntervalMs: number | false = false) {
   return useQuery({
     // logsLimit nam trong queryKey: doi so log can tai thi phai fetch lai,
     // khong duoc dung lai cache cua trang nho hon.
     queryKey: ["cluster", clusterId, logsLimit],
     queryFn: ({ signal }) => getCluster(clusterId as string, { logsLimit }, signal),
     enabled: Boolean(clusterId),
+    refetchInterval: refetchIntervalMs,
   });
 }
 
@@ -73,8 +74,8 @@ export function clusterHistoryOptions(clusterId: string | undefined) {
   };
 }
 
-export function useClusterHistory(clusterId: string | undefined) {
-  return useQuery(clusterHistoryOptions(clusterId));
+export function useClusterHistory(clusterId: string | undefined, refetchIntervalMs: number | false = false) {
+  return useQuery({ ...clusterHistoryOptions(clusterId), refetchInterval: refetchIntervalMs });
 }
 
 export function useUpdateIncident(clusterId: string) {

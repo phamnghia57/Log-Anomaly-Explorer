@@ -1,12 +1,12 @@
-import { Suspense, lazy, useState } from "react";
+import { Suspense, lazy } from "react";
 import { useSearchParams } from "react-router-dom";
-import type { SearchParams } from "@/lib/api";
 import { useSearchLogs, useSearchAggregations } from "@/lib/queries";
 import { AppShell } from "@/components/layout/AppShell";
 import { SearchForm, type SearchFormValues } from "@/components/SearchForm";
 import { LogTable } from "@/components/LogTable";
 import { ExportLogs } from "@/components/ExportLogs";
 import { SavedSearch } from "@/components/SavedSearch";
+import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 
 // Keep ECharts out of the initial bundle; load it only when search aggregates are displayed.
@@ -16,25 +16,38 @@ const SearchAggregationsChart = lazy(() =>
   })),
 );
 
+const PAGE_SIZE = 100;
+// OpenSearch tu choi from + size vuot index.max_result_window (mac dinh 10000).
+const MAX_RESULTS = 10_000;
+const FILTER_KEYS = ["service", "trace_id", "level", "q", "from"] as const;
+const LEVELS = ["DEBUG", "INFO", "WARN", "ERROR", "FATAL"];
+
+function readFilters(url: URLSearchParams): SearchFormValues {
+  const filters = Object.fromEntries(
+    FILTER_KEYS.map((key) => [key, url.get(key)]).filter(([, value]) => value),
+  );
+  // Link sua tay voi level la se bi API tra 422.
+  if (!LEVELS.includes(filters.level)) delete filters.level;
+  return filters;
+}
+
 function uniqueSuggestions(values: readonly (string | null | undefined)[]) {
   return [...new Set(values.map((value) => value?.trim()).filter((value): value is string => Boolean(value)))];
 }
 
 export function SearchPage() {
   const [urlParams, setUrlParams] = useSearchParams();
-  const traceIdFromUrl = urlParams.get("trace_id") ?? undefined;
-
-  const [params, setParams] = useState<SearchParams>({ trace_id: traceIdFromUrl });
-  const [previousTraceId, setPreviousTraceId] = useState(traceIdFromUrl);
-  if (traceIdFromUrl !== previousTraceId) {
-    setPreviousTraceId(traceIdFromUrl);
-    if ((params.trace_id || undefined) !== traceIdFromUrl) setParams({ trace_id: traceIdFromUrl });
-  }
+  // URL la nguon duy nhat cua bo loc va trang: tai lai, chia se link va nut Back deu giu nguyen.
+  const params = readFilters(urlParams);
+  const page = Math.min(Math.max(Math.trunc(Number(urlParams.get("page"))) || 1, 1), MAX_RESULTS / PAGE_SIZE);
 
   // The datetime-local field and saved searches store browser-local time.
   const from = params.from ? new Date(params.from) : null;
   const queryParams = from && Number.isFinite(from.getTime()) ? { ...params, from: from.toISOString() } : params;
-  const { data, isFetching, isError, error } = useSearchLogs(queryParams);
+  const { data, isLoading, isError, error } = useSearchLogs({
+    ...queryParams, limit: String(PAGE_SIZE), offset: String((page - 1) * PAGE_SIZE),
+  });
+  const pageCount = Math.max(1, Math.ceil(Math.min(data?.total ?? 0, MAX_RESULTS) / PAGE_SIZE));
   const { data: aggregates, isError: aggregatesError } = useSearchAggregations(queryParams, Boolean(data));
   const logs = data?.results ?? [];
   const suggestions = {
@@ -44,9 +57,18 @@ export function SearchPage() {
   };
 
   const runSearch = (values: SearchFormValues) => {
-    setParams(values);
-    setUrlParams(values.trace_id ? { trace_id: values.trace_id } : {});
+    const next = new URLSearchParams();
+    for (const key of FILTER_KEYS) {
+      if (values[key]) next.set(key, values[key]);
+    }
+    setUrlParams(next);
   };
+  const goToPage = (target: number) => setUrlParams((current) => {
+    const next = new URLSearchParams(current);
+    if (target > 1) next.set("page", String(target));
+    else next.delete("page");
+    return next;
+  });
 
   return (
     <AppShell title="Search log">
@@ -62,7 +84,7 @@ export function SearchPage() {
           </div>
         )}
 
-        {isFetching && (
+        {isLoading && (
           <div className="space-y-2">
             {Array.from({ length: 5 }).map((_, i) => (
               <Skeleton key={i} className="h-11" />
@@ -81,7 +103,7 @@ export function SearchPage() {
                 <h3 className="mb-2 text-xs font-medium text-muted-foreground">Level (chọn để lọc)</h3>
                 <div className="flex flex-wrap gap-2">
                   {aggregates.levels.map((item) => (
-                    <button type="button" key={item.key} onClick={() => setParams({ ...params, level: item.key })}
+                    <button type="button" key={item.key} onClick={() => runSearch({ ...params, level: item.key })}
                       className="rounded-md border px-2 py-1 text-xs hover:bg-accent" aria-label={`Lọc level ${item.key}`}>
                       {item.key}: {item.count}
                     </button>
@@ -92,7 +114,7 @@ export function SearchPage() {
                 <h3 className="mb-2 text-xs font-medium text-muted-foreground">Service (chọn để lọc)</h3>
                 <div className="flex flex-wrap gap-2">
                   {aggregates.services.map((item) => (
-                    <button type="button" key={item.key} onClick={() => setParams({ ...params, service: item.key })}
+                    <button type="button" key={item.key} onClick={() => runSearch({ ...params, service: item.key })}
                       className="rounded-md border px-2 py-1 text-xs hover:bg-accent" aria-label={`Lọc service ${item.key}`}>
                       {item.key}: {item.count}
                     </button>
@@ -106,11 +128,25 @@ export function SearchPage() {
           <p role="alert" className="text-sm text-destructive">Không tải được histogram/facets.</p>
         )}
 
-        {!isFetching && data && (
+        {data && (
           <>
             <ExportLogs logs={data.results} total={data.total} />
             <p className="text-xs text-muted-foreground">{data.total} kết quả</p>
             <LogTable logs={data.results} onTraceClick={(traceId) => setUrlParams({ trace_id: traceId })} />
+            {(page > 1 || pageCount > 1) && (
+              <nav aria-label="Phân trang kết quả" className="flex flex-wrap items-center justify-center gap-3 text-sm">
+                <Button variant="outline" size="sm" disabled={page <= 1}
+                  onClick={() => goToPage(Math.min(page - 1, pageCount))}>Trang trước</Button>
+                <span>Trang {page} / {pageCount}</span>
+                <Button variant="outline" size="sm" disabled={page >= pageCount}
+                  onClick={() => goToPage(page + 1)}>Trang sau</Button>
+              </nav>
+            )}
+            {data.total > MAX_RESULTS && (
+              <p className="text-center text-xs text-muted-foreground">
+                Chỉ xem được {MAX_RESULTS} log mới nhất — thu hẹp bộ lọc nếu cần xem phần còn lại.
+              </p>
+            )}
           </>
         )}
 
