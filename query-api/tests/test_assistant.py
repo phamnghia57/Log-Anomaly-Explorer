@@ -47,14 +47,17 @@ class FakeConversationRepository:
     def __init__(self):
         self.docs: dict[str, dict] = {}
 
-    def get(self, cluster_id):
-        return self.docs.get(cluster_id)
+    def get(self, cluster_id, *, episode_id=None):
+        return self.docs.get(cluster_id if episode_id is None else (cluster_id, episode_id))
 
-    def save(self, cluster_id, messages, *, created_at=None):
+    def append_turn(self, cluster_id, messages, *, episode_id=None):
         now = datetime.now(timezone.utc).isoformat()
-        document = {"cluster_id": cluster_id, "created_at": created_at or now,
-                    "updated_at": now, "messages": messages}
-        self.docs[cluster_id] = document
+        current = self.get(cluster_id, episode_id=episode_id)
+        document = {"cluster_id": cluster_id, "created_at": current["created_at"] if current else now,
+                    "updated_at": now, "messages": (current["messages"] if current else []) + messages}
+        if episode_id is not None:
+            document["episode_id"] = episode_id
+        self.docs[cluster_id if episode_id is None else (cluster_id, episode_id)] = document
         return document
 
 
@@ -194,6 +197,22 @@ class TestGetConversation:
         clusters.records = [record("c1")]
         body = client.get("/assistant/clusters/c1/conversation").json()
         assert body == {"cluster_id": "c1", "messages": []}
+
+    def test_episode_read_keeps_old_cluster_scope_and_rejects_unknown_ids(self, clusters, conversations, monkeypatch):
+        class Episodes:
+            def find_episode(self, cluster, episode_id):
+                return ({"episode_id": episode_id, "status": "resolved"}, False) if episode_id == "c1:1" else None
+
+        clusters.records.append(record())
+        monkeypatch.setattr(main.app.state, "incident_repository", Episodes(), raising=False)
+        conversations.append_turn("c1", [{"content": "legacy"}])
+        conversations.append_turn("c1", [{"content": "episode"}], episode_id="c1:1")
+        path = "/assistant/clusters/c1/conversation"
+        assert client.get(path).json() == {"cluster_id": "c1", "messages": [{"content": "legacy"}]}
+        assert client.get(path, params={"episode_id": "c1:1"}).json() == {
+            "cluster_id": "c1", "episode_id": "c1:1", "messages": [{"content": "episode"}],
+        }
+        assert client.get(path, params={"episode_id": "other:1"}).status_code == 404
 
     def test_tra_ve_hoi_thoai_da_luu(self, clusters, conversations):
         clusters.records = [record("c1")]

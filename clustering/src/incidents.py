@@ -120,22 +120,27 @@ class IncidentRepository:
         return {"current": current, "history": history,
                 "next_before": history[-1]["episode"] if len(hits) > limit else None}
 
-    def episode_evidence_window(self, cluster, episode_id):
+    def find_episode(self, cluster, episode_id):
         current = self.current(cluster)
         if episode_id == current["episode_id"]:
-            episode = current
-        else:
-            record = self._get(episode_id)
-            episode = record and record["_source"]
-            if (not episode or episode["cluster_id"] != cluster["cluster_id"]
-                    or episode["status"] != "resolved" or episode["episode"] >= current["episode"]):
-                return None
+            return current, True
+        record = self._get(episode_id)
+        episode = record and record["_source"]
+        if (not episode or episode["cluster_id"] != cluster["cluster_id"]
+                or episode["status"] != "resolved" or episode["episode"] >= current["episode"]):
+            return None
+        return episode, False
 
+    def episode_evidence_window(self, cluster, episode_id):
+        selection = self.find_episode(cluster, episode_id)
+        return self.evidence_bounds(selection[0]) if selection is not None else None
+
+    def evidence_bounds(self, episode):
         # A manually widened window must not include another episode's records.
         start = utc_timestamp(episode["window_from"])
         end = utc_timestamp(episode["window_to"])
         if episode["episode"] > 1:
-            previous = self._get(f'{cluster["cluster_id"]}:{episode["episode"] - 1}')
+            previous = self._get(f'{episode["cluster_id"]}:{episode["episode"] - 1}')
             if previous and previous["_source"].get("resolved_at"):
                 start = max(start, utc_timestamp(previous["_source"]["resolved_at"]))
         if episode.get("resolved_at"):

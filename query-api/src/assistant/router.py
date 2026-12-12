@@ -9,7 +9,7 @@ from __future__ import annotations
 import json
 import logging
 
-from fastapi import APIRouter, HTTPException, Request
+from fastapi import APIRouter, HTTPException, Query, Request
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 
@@ -87,22 +87,45 @@ def assistant_health(request: Request):
             "model": config.AZURE_OPENAI_DEPLOYMENT, "last_call_at": last["at"]}
 
 
+def _require_incident_repository(request):
+    repository = getattr(request.app.state, "incident_repository", None)
+    if repository is None:
+        raise HTTPException(status_code=503, detail="incident storage unavailable")
+    return repository
+
+
+def _require_episode(repository, cluster, episode_id):
+    selection = repository.find_episode(cluster, episode_id)
+    if selection is None:
+        raise HTTPException(status_code=404, detail="incident episode not found")
+    return selection
+
+
+def _conversation_payload(cluster_id, messages, episode_id=None):
+    response = {"cluster_id": cluster_id, "messages": messages}
+    if episode_id is not None:
+        response["episode_id"] = episode_id
+    return response
+
+
 @router.get("/clusters/{cluster_id}/conversation")
-def get_conversation(cluster_id: str, request: Request):
+def get_conversation(cluster_id: str, request: Request, episode_id: str | None = Query(None, min_length=1, max_length=128)):
     """Hoi thoai dieu tra hien co cho 1 cum, hoac messages rong neu chua ai hoi AI lan nao."""
     cluster_store = _require_cluster_store(request)
-    _get_cluster_or_404(cluster_store, cluster_id)
+    cluster = _get_cluster_or_404(cluster_store, cluster_id)
+    if episode_id is not None:
+        _require_episode(_require_incident_repository(request), cluster, episode_id)
 
     repository = _require_conversation_repository(request)
-    conversation = repository.get(cluster_id)
-    return {"cluster_id": cluster_id, "messages": conversation["messages"] if conversation else []}
+    conversation = repository.get(cluster_id, episode_id=episode_id)
+    return _conversation_payload(cluster_id, conversation["messages"] if conversation else [], episode_id)
 
 
 def _sse(payload: dict) -> str:
     return f"data: {json.dumps(payload, ensure_ascii=False)}\n\n"
 
 
-def _sse_events(repository, cluster_id: str, history: list[dict], created_at: str | None, turn: dict):
+def _sse_events(repository, cluster_id: str, turn: dict, episode_id: str | None = None):
     """Day tung event cua 1 luot chat ra SSE: `delta` (doan chu model vua sinh),
     `tool` (ten tool AI dang tra cuu), roi `conversation` - TOAN BO hoi thoai da
     luu, dung shape voi response JSON de client dung chung mot cho xu ly.
@@ -115,8 +138,8 @@ def _sse_events(repository, cluster_id: str, history: list[dict], created_at: st
             if "messages" not in event:
                 yield _sse(event)
                 continue
-            saved = repository.save(cluster_id, history + event["messages"], created_at=created_at)
-            yield _sse({"conversation": {"cluster_id": cluster_id, "messages": saved["messages"]}})
+            saved = repository.append_turn(cluster_id, event["messages"], episode_id=episode_id)
+            yield _sse({"conversation": _conversation_payload(cluster_id, saved["messages"], episode_id)})
     except Exception as exc:  # noqa: BLE001 - giong nhanh JSON: khong lam sap service
         logger.exception("Assistant chat (stream) that bai cho cum %s", cluster_id)
         yield _sse({"error": f"AI Assistant loi: {type(exc).__name__}"})
@@ -151,14 +174,13 @@ def post_message(cluster_id: str, payload: ChatRequest, request: Request):
     repository = _require_conversation_repository(request)
     existing = repository.get(cluster_id)
     history = existing["messages"] if existing else []
-    created_at = existing["created_at"] if existing else None
 
     turn = dict(cluster=cluster, logs=logs, history=history, user_message=payload.message,
                 store=store, cluster_store=cluster_store, cluster_id=cluster_id)
 
     if "text/event-stream" in request.headers.get("accept", ""):
         return StreamingResponse(
-            _sse_events(repository, cluster_id, history, created_at, turn),
+            _sse_events(repository, cluster_id, turn),
             media_type="text/event-stream",
             # Chan buffer cua proxy dung giua (xem deploy/Caddyfile) - buffer lai
             # thi stream ve mot cuc o cuoi, mat dung cai dang can.
@@ -173,5 +195,5 @@ def post_message(cluster_id: str, payload: ChatRequest, request: Request):
         logger.exception("Assistant chat that bai cho cum %s", cluster_id)
         raise HTTPException(status_code=502, detail=f"AI Assistant loi: {type(exc).__name__}") from None
 
-    saved = repository.save(cluster_id, history + new_messages, created_at=created_at)
-    return {"cluster_id": cluster_id, "messages": saved["messages"]}
+    saved = repository.append_turn(cluster_id, new_messages)
+    return _conversation_payload(cluster_id, saved["messages"])
