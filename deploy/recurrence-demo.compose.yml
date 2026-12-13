@@ -1,0 +1,52 @@
+# Overlay dành riêng cho demo #149. Dùng qua recurrence-demo.ps1.
+services:
+  opensearch:
+    environment:
+      path.repo: /usr/share/opensearch/data
+    volumes: !override
+      - opensearch-data:/usr/share/opensearch/data
+  ingestion:
+    ports: !reset []
+    environment:
+      OPENSEARCH_URL: http://opensearch:9200
+      LOG_INDEX: recurrence-logs
+      QUARANTINE_INDEX: recurrence-quarantine
+      RETENTION_DAYS: "30"
+      INGEST_RATE_LIMIT_RPS: "100"
+      INGEST_MAX_BATCH_SIZE: "500"
+  jaeger:
+    ports: !override
+      - "127.0.0.1:16687:16686"
+  query-api:
+    ports: !override
+      - "127.0.0.1:18002:8002"
+    environment:
+      OPENSEARCH_URL: http://opensearch:9200
+      LOG_INDEX: recurrence-logs
+      CLUSTER_INDEX: recurrence-clusters
+      HISTORY_INDEX: recurrence-history
+      AUTH_SESSIONS_INDEX: recurrence-auth-sessions
+      AUTH_LOGIN_LIMIT_INDEX: recurrence-auth-login-limits
+      USERS_INDEX: recurrence-users
+      ASSISTANT_CONVERSATIONS_INDEX: recurrence-assistant
+      RETENTION_DAYS: "30"
+      WINDOW_SECONDS: "60"
+      HISTORY_WINDOWS: "30"
+      ANOMALY_THRESHOLD: "3"
+      ML_AUGMENT_ENABLED: "false"
+      ALERT_WEBHOOK_URL: http://127.0.0.1:8099/hook
+      ALERT_COOLDOWN_SECONDS: "0"
+      ALERT_WEB_BASE_URL: http://127.0.0.1:5174
+      HEALTHCHECK_PING_URL: ""
+      JWT_SECRET: recurrence-demo-local-only-secret-4b9ea70e
+      AUTH_COOKIE_SECURE: "false"
+      AUTH_ALLOWED_ORIGINS: http://127.0.0.1:5174
+      ADMIN_SEED_USERNAME: recurrence-admin
+      ADMIN_SEED_PASSWORD: recurrence-demo-149
+      QUERY_API_USERNAME: recurrence-admin
+      QUERY_API_PASSWORD: recurrence-demo-149
+      OTEL_EXPORTER_OTLP_ENDPOINT: http://jaeger:4318
+      JAEGER_QUERY_URL: http://jaeger:16686/jaeger
+    volumes:
+      - ./deploy/recurrence_fixture.py:/recurrence_fixture.py:ro
+      - ./.recurrence-demo:/recurrence-output
