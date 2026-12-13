@@ -156,9 +156,12 @@ test("switches all views and reuses the same cluster preview history", async ({ 
   const detail = page.getByRole("dialog", { name: "Chi tiết cụm" });
 
   for (const [name, visibleCount] of [["Table", 14], ["Card", 14], ["Heatmap", 14], ["Radar", 14]] as const) {
-    await section.getByRole("tab", { name }).click();
-    await expect(section.getByRole("button", { name: /^Mở cụm Pattern / })).toHaveCount(visibleCount);
-    const open = section.getByRole("button", { name: /^Mở cụm Pattern 1(?: · demo-web · .+)?$/ });
+    const tab = section.getByRole("tab", { name, exact: true });
+    await tab.click();
+    await expect(tab).toHaveAttribute("aria-selected", "true");
+    const panel = section.getByRole("tabpanel", { name, exact: true });
+    await expect(panel.getByRole("button", { name: /^Mở cụm Pattern / })).toHaveCount(visibleCount);
+    const open = panel.getByRole("button", { name: /^Mở cụm Pattern 1(?: · demo-web · .+)?$/ });
     await open.click();
     await expect(detail.getByText("c1", { exact: true })).toBeVisible();
     await expect(detail.getByRole("img", { name: "Anomaly score history" })).toBeVisible();
