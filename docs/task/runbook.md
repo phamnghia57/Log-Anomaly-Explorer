@@ -515,7 +515,7 @@ Project demo dùng API cổng 18002, Jaeger cổng 16687 và dữ liệu riêng.
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\deploy\recurrence-demo.ps1 -Action Start
 ```
 
-Mở PowerShell thứ hai trong thư mục `web` và chạy:
+Mở PowerShell thứ hai trong thư mục `web` để chạy giao diện.
 
 ```powershell
 $env:API_PROXY_TARGET = 'http://127.0.0.1:18002'
@@ -526,10 +526,10 @@ npm run dev -- --host 127.0.0.1 --port 5174 --strictPort
 ```
 
 1. Vào [Dashboard local](http://127.0.0.1:5174), đăng nhập bằng tài khoản dành riêng cho demo
-   `recurrence-admin` / `recurrence-demo-149`. Mở liên kết Incident View in bởi script.
+   `recurrence-admin` / `recurrence-demo-149`. Mở liên kết Incident View mà script in ra.
 2. Đợt 1 ở **Alerted** và **Chưa tiếp nhận**. Bấm **Tiếp nhận** rồi **Đóng sự cố**, chọn
    kết luận sự cố thật và lưu. Bảng **Đã đóng** hiển thị cụm vừa xử lý.
-3. Quay về PowerShell ở gốc repo, chạy:
+3. Quay về PowerShell ở gốc repo để tạo và xác minh đợt 2.
 
    ```powershell
    powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\deploy\recurrence-demo.ps1 -Action Recur
@@ -539,13 +539,13 @@ npm run dev -- --host 127.0.0.1 --port 5174 --strictPort
 4. Làm mới Dashboard và mở lại cùng cụm từ **Cần xử lý**. Đợt 2 có mã đợt khác,
    bắt đầu sau khi đóng đợt 1. Chat theo đợt 2 dùng log timeout HTTP 504. Lịch sử chỉ đọc
    của đợt 1 giữ kết luận HTTP 502. Mở **Bằng chứng** của đợt 2 và chọn trace khả dụng
-   để xem span `demo.checkout` trong Jaeger. Script cũng in URL trace tương ứng.
+    để xem span `demo.checkout` trong Jaeger. Script cũng in URL trace tương ứng.
 
 Đợt 2 có chủ đích thiếu một log gốc và một trace. Hai thông báo webhook được lưu trong
 `.recurrence-demo/recurrence.json`; file cũng lưu ID cụm, ID hai đợt và bằng chứng.
-Dùng `Start -AutoClose` ở lần khởi tạo nếu muốn kiểm tra API tự động thay cho bước bấm
-**Tiếp nhận** và **Đóng**. Để dừng, chạy script với `-Action Stop`; các volume và
+Dùng `Start -AutoClose` ở lần khởi tạo nếu muốn kiểm tra API tự động để tự động hóa bước bấm
+**Tiếp nhận** và **Đóng**. Để dừng, chạy script với `-Action Stop`. Các volume và
 bằng chứng được giữ cho lần sau.
 
 Pipeline, trạng thái, alert và trace chạy với dịch vụ local. Gửi câu hỏi AI và chạy bài
-đo chất lượng cần cấu hình Azure OpenAI.
+đo chất lượng cần cấu hình Azure OpenAI. Xem [cách đo #149](../../query-api/tests/golden/recurrence.md).

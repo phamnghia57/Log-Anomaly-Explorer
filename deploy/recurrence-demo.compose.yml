@@ -49,4 +49,5 @@ services:
       JAEGER_QUERY_URL: http://jaeger:16686/jaeger
     volumes:
       - ./deploy/recurrence_fixture.py:/recurrence_fixture.py:ro
+      - ./query-api/tests/golden:/recurrence-golden:ro
       - ./.recurrence-demo:/recurrence-output
