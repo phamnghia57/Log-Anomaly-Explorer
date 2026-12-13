@@ -28,8 +28,9 @@ for (const editStart of [false, true]) {
       await page.route("**/api/clusters/c1/history", (route) => route.fulfill({
         json: { cluster_id: "c1", points: [] },
       }));
-      await page.route("**/api/assistant/clusters/c1/conversation", (route) => route.fulfill({
-        json: { cluster_id: "c1", messages: [] },
+      await page.route((url) => url.pathname === "/api/assistant/clusters/c1/conversation"
+        && url.searchParams.get("episode_id") === incident.episode_id, (route) => route.fulfill({
+        json: { cluster_id: "c1", episode_id: incident.episode_id, messages: [] },
       }));
 
       await page.goto("/clusters/c1");
