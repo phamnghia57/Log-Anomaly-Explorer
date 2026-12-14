@@ -85,7 +85,7 @@ export function SearchPage() {
         )}
 
         {isLoading && (
-          <div className="space-y-2">
+          <div className="space-y-2" role="status" aria-label="Đang tải kết quả tìm kiếm">
             {Array.from({ length: 5 }).map((_, i) => (
               <Skeleton key={i} className="h-11" />
             ))}
@@ -131,7 +131,7 @@ export function SearchPage() {
         {data && (
           <>
             <ExportLogs logs={data.results} total={data.total} />
-            <p className="text-xs text-muted-foreground">{data.total} kết quả</p>
+            <p role="status" className="text-xs text-muted-foreground">{data.total} kết quả</p>
             <LogTable logs={data.results} onTraceClick={(traceId) => setUrlParams({ trace_id: traceId })} />
             {(page > 1 || pageCount > 1) && (
               <nav aria-label="Phân trang kết quả" className="flex flex-wrap items-center justify-center gap-3 text-sm">
