@@ -22,7 +22,7 @@ export function ClusterDetailSheet({ cluster, historyQuery, onClose, onRestoreFo
     <Sheet open={Boolean(cluster)} onOpenChange={(open) => { if (!open) onClose(); }}>
       <SheetContent
         showCloseButton={false}
-        className="overflow-y-auto p-5 data-[side=right]:w-full sm:data-[side=right]:max-w-xl"
+        className="gap-3 overflow-y-auto p-4 data-[side=right]:w-full sm:data-[side=right]:max-w-xl"
         onCloseAutoFocus={(event) => { event.preventDefault(); onRestoreFocus(); }}
       >
         {cluster && (
@@ -43,13 +43,13 @@ export function ClusterDetailSheet({ cluster, historyQuery, onClose, onRestoreFo
               <span className="break-all font-mono text-xs text-muted-foreground">{serviceOf(cluster)}</span>
             </div>
             <p className="break-words font-mono">{cluster.signature || cluster.cluster_id}</p>
-            <dl className="grid grid-cols-2 gap-3 rounded-lg border p-3">
+            <dl className="grid grid-cols-2 gap-x-3 gap-y-2 rounded-lg border p-3">
               <div><dt>Anomaly score</dt><dd className="font-mono">{cluster.score.toFixed(2)}</dd></div>
               <div><dt>Gần nhất</dt><dd>{formatDateTime(cluster.last_seen)}</dd></div>
               <div><dt>Số log</dt><dd>{clusterLogCount(cluster).toLocaleString("vi-VN")}</dd></div>
               <div><dt>Số trace</dt><dd>{(cluster.trace_ids?.length ?? 0).toLocaleString("vi-VN")}</dd></div>
             </dl>
-            <div className="min-w-0">
+            <div className="flex min-w-0 flex-1 flex-col">
               <h3 className="mb-2 font-medium">Xu hướng anomaly score</h3>
               {historyQuery?.isError && (
                 <div className="mb-2 flex flex-wrap items-center gap-2">
@@ -62,7 +62,7 @@ export function ClusterDetailSheet({ cluster, historyQuery, onClose, onRestoreFo
               )}
               {cluster.history?.length ? (
                 <Suspense fallback={<Skeleton className="h-40" />}>
-                  <HistoryChart points={cluster.history} />
+                  <HistoryChart points={cluster.history} fillHeight />
                 </Suspense>
               ) : !historyQuery?.isError && (!historyQuery || historyQuery.isPending || historyQuery.isFetching ? (
                 <p role="status" className="text-sm text-muted-foreground">Đang tải lịch sử…</p>

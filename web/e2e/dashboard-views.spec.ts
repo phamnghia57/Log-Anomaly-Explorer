@@ -140,6 +140,24 @@ test("remembers auto-refresh and refreshes the cluster list on demand", async ({
   await expect(autoRefresh).toHaveText("Tự làm mới: Tắt");
 });
 
+test("fits the cluster preview and its action after resizing the viewport", async ({ page }) => {
+  await mockDashboard(page, 2);
+  await page.goto("/?view=table");
+  await page.getByRole("button", { name: "Mở cụm Pattern 1", exact: true }).click();
+  const detail = page.getByRole("dialog", { name: "Chi tiết cụm" });
+  const canvas = detail.getByRole("img", { name: "Anomaly score history" }).locator("canvas");
+  const action = detail.getByRole("link", { name: "Xem chi tiết đầy đủ" });
+  await expect(canvas).toBeVisible();
+
+  for (const size of [{ width: 1280, height: 600 }, { width: 390, height: 740 }]) {
+    await page.setViewportSize(size);
+    await expect.poll(() => detail.evaluate((el) => el.scrollHeight - el.clientHeight)).toBe(0);
+    await expect(action).toBeInViewport({ ratio: 1 });
+    await expect.poll(() => canvas.evaluate((el) => el.getBoundingClientRect().bottom))
+      .toBeLessThan(size.height - 48);
+  }
+});
+
 test("switches all views and reuses the same cluster preview history", async ({ page }) => {
   await page.clock.setFixedTime(new Date());
   const { requests, historyRequests } = await mockDashboard(page);
