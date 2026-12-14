@@ -480,22 +480,28 @@ for (const view of ["card", "table"]) {
     await page.goto(`/?view=${view}${view === "card" ? "&mode=all" : ""}`);
     await heartbeat;
 
-    const first = page.getByRole("button", { name: "Mở cụm Pattern 1", exact: true });
     const last = page.getByRole("button", { name: "Mở cụm Pattern 100", exact: true });
-    await first.scrollIntoViewIfNeeded();
-    await expect.poll(() => historyRequests.get("c1")).toBe(1);
+    async function showTrend(id: string) {
+      const trend = page.locator(`[data-cluster-history-id="${id}"]`);
+      await trend.evaluate(el => el.scrollIntoView({ block: "center", inline: "nearest" }));
+      await expect(trend.locator("canvas")).toBeVisible();
+    }
+    await showTrend("c1");
+    expect(historyRequests.get("c1")).toBe(1);
     expect(historyRequests.has("c50")).toBe(false);
     expect(historyRequests.has("c100")).toBe(false);
 
     if (view === "table") {
       await page.getByRole("group", { name: "Trạng thái xử lý" }).getByRole("button", { name: "Tất cả" }).click();
       const scoreColumn = page.getByRole("columnheader", { name: "Score", exact: true });
+      // Wait for "Tất cả" to replace the previous table, sorted by last seen.
+      await expect(scoreColumn).toHaveAttribute("aria-sort", "descending");
       await scoreColumn.getByRole("button").click();
       await expect(scoreColumn).toHaveAttribute("aria-sort", "ascending");
       await expect(page.getByRole("row").nth(1)).toContainText("Pattern 100");
     }
-    await last.evaluate((element) => element.scrollIntoView({ block: "center", inline: "nearest" }));
-    await expect.poll(() => historyRequests.get("c100")).toBe(1);
+    await showTrend("c100");
+    expect(historyRequests.get("c100")).toBe(1);
     await expect(last).toBeInViewport();
     const listRequests = requests.list;
     state.lastProcessedAt = new Date().toISOString();
