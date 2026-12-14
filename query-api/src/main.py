@@ -48,7 +48,7 @@ from .sessions import SessionRepository, active_admin
 from .login_limits import LoginLimiter
 from .incident_requests import IncidentPatch, ResolveIncident
 from .incident_evidence import read_episode_evidence
-from .triage import DetectionStatus, IncidentTriageUnavailable, SortDirection, TriageMode, TriageSort, list_triage
+from .triage import DetectionStatus, IncidentTriageUnavailable, SortDirection, TriageMode, TriageSort, WorkFilter, list_triage
 from . import config as query_config
 from clustering.src.incidents import IncidentConflict, IncidentRepository
 
@@ -324,10 +324,21 @@ def list_clusters(
     return {"total": len(results), "clusters": results}
 
 
-@app.get("/clusters/triage", dependencies=[Depends(require_admin)])
+@app.get("/clusters/triage/assignees")
+def list_assignees(request: Request, admin: dict = Depends(require_admin)):
+    try:
+        return {"viewer": admin["sub"], "usernames": get_user_repository(request).active_usernames()}
+    except StorageError:
+        raise HTTPException(503, "Admin directory unavailable") from None
+
+
+@app.get("/clusters/triage")
 def list_cluster_triage(
     request: Request,
+    admin: dict = Depends(require_admin),
     mode: TriageMode = "needs_attention",
+    work: WorkFilter = "all",
+    assignee: str | None = Query(default=None, min_length=1, max_length=512),
     since: str | None = None,
     status: DetectionStatus | None = None,
     service: str | None = Query(default=None, min_length=1),
@@ -336,13 +347,16 @@ def list_cluster_triage(
     limit: int = Query(default=25, ge=1, le=100),
     offset: int = Query(default=0, ge=0),
 ):
+    if mode != "needs_attention" and (work != "all" or assignee):
+        raise HTTPException(422, "Work filters only apply to active incidents")
     clusters = _require_cluster_store()
     start = _parse_dt(since, "since")
     if start is None:
         start = (datetime.now(timezone.utc) - timedelta(days=DEFAULT_CLUSTER_WINDOW_DAYS)).isoformat()
     try:
         return list_triage(clusters, getattr(request.app.state, "incident_repository", None), since=start, mode=mode,
-                           status=status, service=service, sort=sort, direction=direction, limit=limit, offset=offset)
+                           status=status, service=service, sort=sort, direction=direction, limit=limit, offset=offset,
+                           viewer=admin["sub"], work=work, assignee=assignee)
     except IncidentTriageUnavailable:
         logger.warning("Incident storage unavailable for dashboard triage")
         return JSONResponse(status_code=503, content={"error": "incident_storage_unavailable"})

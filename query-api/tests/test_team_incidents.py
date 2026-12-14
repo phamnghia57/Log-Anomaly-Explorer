@@ -110,3 +110,49 @@ def test_assignment_permissions_and_preconditions(repo, admin_auth, monkeypatch)
     assert client.patch(path, json=payload).status_code == 409
     assert client.patch(path, json={**payload, "action": "reassign", "reason": " "}).status_code == 422
     assert client.patch(path, json={"episode_id": "abc:1", "action": "acknowledge"}).status_code == 409
+
+
+def test_assignee_directory(admin_auth):
+    client = TestClient(main.app)
+    path = "/clusters/triage/assignees"
+    assert client.get(path).status_code == 401
+    search = main.app.state.user_repository.client.search
+    search.return_value = {"hits": {"hits": [{"_source": {"username": "a", "secret": "hidden"}}]}}
+    assert client.get(path, headers=admin_auth).json() == {"viewer": "test-admin", "usernames": ["a"]}
+    body = search.call_args.kwargs["body"]
+    assert body["_source"] == ["username"]
+    assert body["query"]["bool"] == {"filter": [{"term": {"role": "admin"}}],
+                                     "must_not": [{"term": {"enabled": False}}]}
+
+
+def test_team_filters_and_counts_before_pagination(repo, admin_auth, monkeypatch):
+    client = TestClient(main.app, headers=admin_auth)
+    monkeypatch.setattr(main, "cluster_store", repo.clusters)
+    monkeypatch.setattr(main.app.state, "incident_repository", repo, raising=False)
+    rows = [{**CLUSTER, "cluster_id": str(i), "service": "api", "score": i} for i in range(6)]
+    repo.clusters.iter_triage_batches.return_value = [rows[:2], rows[2:]]
+    episodes = {
+        "0": {"status": "acknowledged", "assigned_to": "test-admin"},
+        "1": {"status": "open", "assigned_to": "test-admin", "assignment_history": ["private"]},
+        "2": {"status": "open", "assigned_to": "other"},
+        "3": {"status": "open"},
+        "4": {"status": "resolved", "resolved_by": "other"},
+    }
+    repo.current_batch = Mock(return_value=episodes)
+
+    def query(**params):
+        return client.get("/clusters/triage", params=params).json()
+
+    result = query()
+    assert [row["cluster_id"] for row in result["clusters"]] == ["3", "1", "2", "0"]
+    assert "assignment_history" not in result["clusters"][1]["handling"]
+    page = query(work="mine", limit=1, service="api")
+    assert page["mode_counts"] == {"needs_attention": 4, "resolved": 1, "all": 6}
+    assert page["work_counts"] == {"all": 4, "unassigned": 1, "pending": 2, "in_progress": 1,
+                                   "mine": 2, "pending_mine": 1}
+    assert page["total"] == 2 and page["clusters"][0]["cluster_id"] == "1"
+    assert query(work="pending_mine")["total"] == 1
+    assert query(assignee="other")["clusters"][0]["cluster_id"] == "2"
+    assert query(work="unassigned")["clusters"][0]["cluster_id"] == "3"
+    assert query(status="normal")["mode_counts"]["all"] == 0
+    assert client.get("/clusters/triage?mode=all&work=mine").status_code == 422

@@ -64,6 +64,27 @@ class UserRepository:
         except Exception:
             raise StorageError("cannot read admin user") from None
 
+    def active_usernames(self) -> list[str]:
+        """Only return account names, including legacy admins without an enabled field."""
+        body = {
+            "_source": ["username"], "size": 100, "sort": [{"username": "asc"}],
+            "query": {"bool": {"filter": [{"term": {"role": "admin"}}],
+                               "must_not": [{"term": {"enabled": False}}]}},
+        }
+        names = []
+        try:
+            while True:
+                result = self.client.search(index=self.index, body=body)
+                if result.get("timed_out") or result.get("_shards", {}).get("failed"):
+                    raise StorageError("incomplete admin list")
+                hits = result["hits"]["hits"]
+                names.extend(hit["_source"]["username"] for hit in hits)
+                if len(hits) < body["size"]:
+                    return names
+                body["search_after"] = hits[-1]["sort"]
+        except Exception:
+            raise StorageError("cannot list active admins") from None
+
     def create_admin(self, username: str, password: str) -> bool:
         """Create-only theo username; False neu account da duoc process khac tao."""
         if not username or not username.strip():
