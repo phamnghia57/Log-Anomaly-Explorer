@@ -1,4 +1,4 @@
-import { Suspense, lazy, useState } from "react";
+import { Suspense, lazy, useEffect, useState } from "react";
 import { Link, useLocation, useNavigate, useParams } from "react-router-dom";
 import { useCluster, useClusterHistory } from "@/lib/queries";
 import { ownership } from "@/lib/incident-ownership";
@@ -42,11 +42,15 @@ const AssistantPanel = lazy(() =>
 export function ClusterDetailPage() {
   const { id } = useParams<{ id: string }>();
   const navigate = useNavigate();
-  const { state } = useLocation();
+  const { state, key: locationKey } = useLocation();
   const dashboardSearch = typeof state?.dashboardSearch === "string" ? state.dashboardSearch : "";
   const [showAllTraces, setShowAllTraces] = useState(false);
-  const [selection, setSelection] = useState<{ clusterId: string; episode: IncidentEpisode }>();
-  const archived = selection?.clusterId === id ? selection?.episode : undefined;
+  const [selection, setSelection] = useState<{ locationKey: string; episode: IncidentEpisode }>();
+  const archived = selection?.locationKey === locationKey ? selection.episode : undefined;
+  // A bell link can target this same cluster while an older episode is selected.
+  useEffect(() => {
+    if (state?.assignmentEpisodeId) window.scrollTo(0, 0);
+  }, [locationKey, state]);
 
   // Dung chung lua chon tu lam moi voi Dashboard (ke ca "Tat").
   const [autoRefreshMs] = useState(readAutoRefresh);
@@ -81,9 +85,14 @@ export function ClusterDetailPage() {
           </div>
         )}
 
+        {!archived && cluster?.incident && state?.assignmentEpisodeId && state.assignmentEpisodeId !== cluster.incident.episode_id && (
+          <p role="status" className="text-sm text-muted-foreground">
+            Đợt được thông báo đã kết thúc. Bạn đang xem đợt hiện tại của cụm.
+          </p>
+        )}
         {cluster && <IncidentEpisodes key={cluster.cluster_id} clusterId={cluster.cluster_id}
           current={cluster.incident ?? null} selected={archived} refreshMs={autoRefreshMs}
-          onSelect={(episode) => setSelection(episode ? { clusterId: cluster.cluster_id, episode } : undefined)} />}
+          onSelect={(episode) => setSelection(episode ? { locationKey, episode } : undefined)} />}
 
         {cluster && archived && (
           <>

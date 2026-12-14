@@ -10,6 +10,7 @@ import {
   getClusterHistory,
   getIncidentEvidence,
   getClusteringHeartbeat,
+  listAssignmentNotifications,
   listClusters,
   listClusterTriage,
   listIncidentEpisodes,
@@ -28,6 +29,22 @@ export function useClusters(since?: string, refetchIntervalMs: number | false = 
     queryKey: ["clusters", since],
     queryFn: ({ signal }) => listClusters({ since }, signal),
     refetchInterval: refetchIntervalMs, // du lieu "song" - cum co the doi status/score giua cac lan clustering chay
+  });
+}
+
+const ASSIGNMENT_QUERY_KEY = ["assignment-notifications"] as const;
+
+export function useAssignmentNotifications(sessionId: string, offset: number) {
+  return useQuery({
+    queryKey: [...ASSIGNMENT_QUERY_KEY, sessionId, offset],
+    queryFn: ({ signal }) => listAssignmentNotifications(offset, signal),
+    refetchInterval: 15_000,
+    refetchIntervalInBackground: false,
+    refetchOnWindowFocus: "always",
+    refetchOnReconnect: "always",
+    // A page may disappear after a handover. Revalidate when returning to page one.
+    staleTime: 0,
+    retry: false,
   });
 }
 
@@ -124,6 +141,7 @@ export function useUpdateIncident(clusterId: string) {
       queryClient.setQueriesData<InfiniteData<ClusterRecord>>({ queryKey }, (data) =>
         data ? { ...data, pages: data.pages.map((cluster) => ({ ...cluster, incident })) } : data,
       );
+      void queryClient.invalidateQueries({ queryKey: ASSIGNMENT_QUERY_KEY });
       void queryClient.invalidateQueries({ queryKey: CLUSTER_TRIAGE_QUERY_KEY });
       void queryClient.invalidateQueries({ queryKey: ["incident-episodes", clusterId] });
       void queryClient.invalidateQueries({ queryKey: ["incident-evidence", clusterId] });
@@ -131,6 +149,7 @@ export function useUpdateIncident(clusterId: string) {
     onError: (error) => {
       if (error instanceof ApiError && error.status === 409) {
         void queryClient.invalidateQueries({ queryKey });
+        void queryClient.invalidateQueries({ queryKey: ASSIGNMENT_QUERY_KEY });
         void queryClient.invalidateQueries({ queryKey: CLUSTER_TRIAGE_QUERY_KEY });
         void queryClient.invalidateQueries({ queryKey: ["incident-episodes", clusterId] });
       }

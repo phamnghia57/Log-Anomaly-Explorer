@@ -32,6 +32,7 @@ async function mockDashboard(page: Page, count = 14) {
   );
   await page.route(/\/api\/clusters(?:[/?].*)?$/, (route) => {
     const path = new URL(route.request().url()).pathname;
+    if (path === "/api/clusters/triage/notifications") return route.fulfill({ json: { total: 0, items: [] } });
     if (path === "/api/clusters") {
       requests.list++;
       if (state.failList) return route.fulfill({ status: 503, body: "Test list failure" });

@@ -313,6 +313,29 @@ export function listClusters(params: { status?: ClusterStatus | ""; since?: stri
   }, signal);
 }
 
+export interface AssignmentNotification {
+  cluster_id: string;
+  episode_id: string;
+  episode: number;
+  revision: number;
+  service: string;
+  signature: string;
+  assigned_by: string;
+  assigned_at: string;
+}
+
+export const NOTIFICATION_PAGE_SIZE = 8;
+
+export async function listAssignmentNotifications(offset: number, signal?: AbortSignal) {
+  const result = await queryJson<{ total: number; items: AssignmentNotification[] }>(
+    "/clusters/triage/notifications", { limit: String(NOTIFICATION_PAGE_SIZE), offset: String(offset) }, signal,
+  );
+  if (!Number.isSafeInteger(result?.total) || result.total < 0 || !Array.isArray(result.items)) {
+    throw new ApiError("Không đọc được danh sách thông báo.", 502);
+  }
+  return result;
+}
+
 export function listAssignees(signal?: AbortSignal) {
   return queryJson<{ viewer: string; usernames: string[] }>("/clusters/triage/assignees", undefined, signal);
 }
