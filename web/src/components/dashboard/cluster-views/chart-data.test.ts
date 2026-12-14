@@ -28,13 +28,14 @@ describe("buildHeatmap", () => {
     expect(data.patterns).toEqual(["Timeout", "Validation"]);
     expect(data.rows.map(({ service }) => service)).toEqual(["mobile", "web"]);
     expect(data.rows[1].cells.get("Timeout")).toBe(winner);
+    expect(data.others.get("winner")?.map((c) => c.cluster_id)).toEqual(["c1", "older"]);
     expect(data.rows[0].cells.get("Timeout")).toBeUndefined();
     expect(data.rows[0].cells.get("Validation")?.score).toBe(0);
     expect(data.omitted).toBe(2);
   });
 
   it("reports unavailable data without inventing service or pattern labels", () => {
-    expect(buildHeatmap([first, { ...first, service: "web" }])).toEqual({ patterns: [], rows: [], omitted: 2 });
+    expect(buildHeatmap([first, { ...first, service: "web" }])).toEqual({ patterns: [], rows: [], others: new Map(), omitted: 2 });
   });
 });
 

@@ -4,6 +4,7 @@ import type { DashboardCluster } from "./types";
 export function buildHeatmap(clusters: readonly DashboardCluster[]) {
   const patterns = new Set<string>();
   const services = new Map<string, Map<string, DashboardCluster>>();
+  const others = new Map<string, DashboardCluster[]>();
   let omitted = 0;
   for (const cluster of clusters) {
     const service = cluster.service?.trim();
@@ -21,13 +22,22 @@ export function buildHeatmap(clusters: readonly DashboardCluster[]) {
       services.set(service, cells);
     }
     const current = cells.get(pattern);
-    if (!current || compareHeatmapClusters(cluster, current) > 0) cells.set(pattern, cluster);
+    if (!current) {
+      cells.set(pattern, cluster);
+    } else {
+      const [winner, other] = compareHeatmapClusters(cluster, current) > 0 ? [cluster, current] : [current, cluster];
+      cells.set(pattern, winner);
+      const remaining = others.get(current.cluster_id) ?? [];
+      remaining.push(other);
+      others.delete(current.cluster_id);
+      others.set(winner.cluster_id, remaining);
+    }
   }
 
   return {
     patterns: [...patterns].sort((a, b) => a.localeCompare(b)),
     rows: [...services].sort(([a], [b]) => a.localeCompare(b)).map(([service, cells]) => ({ service, cells })),
-    omitted,
+    others, omitted,
   };
 }
 

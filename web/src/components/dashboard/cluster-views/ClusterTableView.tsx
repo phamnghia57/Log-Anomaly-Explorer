@@ -3,26 +3,21 @@ import { ArrowDown, ArrowUp, ArrowUpDown } from "lucide-react";
 import { useTheme } from "next-themes";
 import { ClusterStatusBadge } from "@/components/StatusBadge";
 import { Button } from "@/components/ui/button";
-import { Badge } from "@/components/ui/badge";
+import { HandlingBadge } from "@/components/incident/HandlingBadge";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { formatDateTime, formatRelative } from "@/lib/format";
 import { getChartTheme } from "@/lib/chart-theme";
-import type { IncidentHandling, TriageMode, TriageSort, TriageSortField } from "@/lib/api";
+import type { TriageMode, TriageSort, TriageSortField } from "@/lib/api";
 import { ClusterScoreBar } from "../ClusterScoreBar";
 import { serviceOf } from "../facet-filters";
 import { CLUSTER_STATUS_ACCENT, clusterLogCount, type ClusterViewProps } from "./types";
 
 const Sparkline = lazy(() => import("../ClusterCardSparkline").then((m) => ({ default: m.ClusterCardSparkline })));
 
-const handlingLabels: Record<IncidentHandling["status"], string> = {
-  open: "Chưa tiếp nhận", acknowledged: "Đã tiếp nhận", resolved: "Đã đóng",
-};
-
-export function ClusterTableView({ clusters, onSelect, sort, onSort, mode, incidentAvailable }: ClusterViewProps & {
+export function ClusterTableView({ clusters, onSelect, sort, onSort, mode }: ClusterViewProps & {
   sort?: TriageSort;
   onSort: (field: TriageSortField) => void;
   mode: TriageMode;
-  incidentAvailable: boolean;
 }) {
   const { resolvedTheme } = useTheme();
   const { colors } = getChartTheme(resolvedTheme);
@@ -88,12 +83,7 @@ export function ClusterTableView({ clusters, onSelect, sort, onSort, mode, incid
               }}>
                 <TableCell className={`border-l-2 pl-3 ${accent}`}><ClusterStatusBadge status={cluster.status} /></TableCell>
                 <TableCell>
-                  {cluster.handling ? (
-                    <Badge variant="secondary" title={cluster.handling.resolved_at ? formatDateTime(cluster.handling.resolved_at) : undefined}
-                      className={cluster.handling.status === "resolved" ? "bg-violet-100 text-violet-800 dark:bg-violet-950 dark:text-violet-200" : undefined}>
-                      {handlingLabels[cluster.handling.status]}
-                    </Badge>
-                  ) : <span className="text-xs text-muted-foreground">{incidentAvailable ? "—" : "Chưa khả dụng"}</span>}
+                  <HandlingBadge incident={cluster.handling} available={cluster.incidentAvailable} compact />
                 </TableCell>
                 <TableCell className="font-mono text-xs whitespace-normal [overflow-wrap:anywhere]">{serviceOf(cluster)}</TableCell>
                 <TableCell>

@@ -88,8 +88,11 @@ async function mockDashboard(page: Page, count = 14) {
     })));
     return route.fulfill({ json: { cluster_id: id, points } });
   });
+  await page.route("**/api/clusters/triage/assignees", (route) =>
+    route.fulfill({ json: { viewer: "admin", usernames: ["admin", "linh"] } }));
   await page.route(triagePath, (route) => {
     requests.triage++;
+    if (state.failList) return route.fulfill({ status: 503 });
     const { searchParams } = new URL(route.request().url());
     if (state.failTriage && searchParams.get("mode") !== "all") {
       return route.fulfill({ status: 503, json: { error: "incident_storage_unavailable" } });
@@ -211,7 +214,7 @@ test("switches all views and reuses the same cluster preview history", async ({ 
   await page.keyboard.press("Escape");
   expect(requests.list).toBe(listRequests);
   expect(historyRequests.get("c1")).toBe(1);
-  await expect(page).toHaveURL(/\?keep=1&view=radar$/);
+  await expect(page).toHaveURL(/\?keep=1&view=radar&status=anomalous&service=demo-web$/);
 
   await page.reload();
   await expect(section.getByRole("tab", { name: "Radar" })).toHaveAttribute("aria-selected", "true");
@@ -252,7 +255,7 @@ test("keeps mobile views usable in both themes when storage is blocked", async (
   const radar = section.getByRole("group", { name: "Radar phân bố cụm" });
   await expect(radar).toBeVisible();
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
-  await expect(radar.getByRole("button")).toHaveCount(3);
+  await expect(radar.getByRole("button")).toHaveCount(2);
   const point = radar.getByRole("button", { name: "Xem chấm Pattern 1 · demo-web" });
   await point.hover();
   const tooltip = page.getByRole("tooltip");
@@ -272,6 +275,7 @@ test("opens the point under the pointer when Radar targets overlap", async ({ pa
   for (const cluster of clusters) Object.assign(cluster, { service: "demo-web", score: 2 });
   clusters[9].status = "alerted";
   clusters[23].score = 100;
+  clusters[23].status = "anomalous";
   await page.setViewportSize({ width: 390, height: 844 });
   await page.goto("/?view=radar");
   const radar = page.getByRole("group", { name: "Radar phân bố cụm" });
@@ -479,7 +483,7 @@ test("keeps idle Heatmap and Radar free of history requests with 100 clusters", 
   await page.clock.install();
   const { requests, historyRequests, clusters } = await mockDashboard(page, 99);
   for (const cluster of clusters) cluster.signature = "Shared pattern";
-  await page.goto("/?view=heatmap");
+  await page.goto("/?view=heatmap&mode=all");
   await expect(page.getByRole("table", { name: "Heatmap Service × Pattern" })).toBeVisible();
   const refresh = page.getByRole("button", { name: "Làm mới ngay" });
   await expect(refresh).toBeEnabled();
@@ -510,7 +514,7 @@ for (const view of ["card", "table"]) {
     await page.setViewportSize({ width: 1280, height: 800 });
     const { requests, historyRequests, state } = await mockDashboard(page, 99);
     const heartbeat = page.waitForResponse("**/api/clustering/health");
-    await page.goto(`/?view=${view}`);
+    await page.goto(`/?view=${view}${view === "card" ? "&mode=all" : ""}`);
     await heartbeat;
 
     const first = page.getByRole("button", { name: "Mở cụm Pattern 1", exact: true });
@@ -577,6 +581,7 @@ test("distinguishes the zero baseline from recorded score history in Table", asy
     has: page.getByRole("button", { name: `Mở cụm ${clusters[index - 1].signature}`, exact: true }),
   }).locator(`[data-cluster-history-id="c${index}"]`);
 
+  await expect(table.getByRole("row")).toHaveCount(6);
   await trend(1).scrollIntoViewIfNeeded();
   const positive = trend(1).getByRole("img", { name: /^1 lần đo: score 60\.00/ });
   await expect(positive).toBeVisible();
@@ -808,7 +813,7 @@ test("keeps Heatmap rows reachable when an update removes the last page", async 
     cluster.service = `service-${String(index + 1).padStart(2, "0")}`;
     cluster.signature = "Shared pattern";
   }
-  await page.goto("/?view=heatmap");
+  await page.goto("/?view=heatmap&mode=all");
   await turnOffAutoRefresh(page);
   const table = page.getByRole("table", { name: "Heatmap Service × Pattern" });
   const pagination = page.getByRole("navigation", { name: "Phân trang cụm" });
@@ -902,7 +907,7 @@ test("moves the current episode through triage and returns it when a new episode
   const row = table.getByRole("row").filter({ has: page.getByRole("button", { name: "Mở cụm Pattern 1", exact: true }) });
   const modes = page.getByRole("group", { name: "Trạng thái xử lý" });
   await expect(modes.getByRole("button", { name: "Cần xử lý" })).toHaveAttribute("aria-pressed", "true");
-  await expect(row).toContainText("Chưa tiếp nhận");
+  await expect(row).toContainText("Chưa phân công");
   const before = requests.triage;
   await row.getByRole("button").click();
   await page.getByRole("link", { name: "Xem chi tiết đầy đủ" }).click();
@@ -940,7 +945,7 @@ test("moves the current episode through triage and returns it when a new episode
   await page.getByRole("button", { name: "Làm mới ngay" }).click();
   await expect(page.getByText("Không có sự cố đã đóng khớp bộ lọc.")).toBeVisible();
   await modes.getByRole("button", { name: "Cần xử lý" }).click();
-  await expect(row).toContainText("Chưa tiếp nhận");
+  await expect(row).toContainText("Chưa phân công");
 });
 
 test("paginates triage, applies the service filter and keeps detection available during an incident outage", async ({ page }) => {
@@ -976,7 +981,10 @@ test("renders service-by-pattern cells from the highest-scoring clusters and rep
   await page.route(/\/api\/clusters(?:\?.*)?$/, (route) =>
     route.fulfill({ json: { total: clusters.length, clusters } }),
   );
-  await page.goto("/?view=heatmap");
+  await page.route(triagePath, (route) => route.fulfill({
+    json: triageResponse(clusters as ClusterRecord[], new URL(route.request().url()).searchParams),
+  }));
+  await page.goto("/?view=heatmap&mode=all");
 
   const heatmap = page.getByRole("table", { name: "Heatmap Service × Pattern" });
   await expect(heatmap.getByRole("rowheader")).toHaveText(["demo-mobile", "demo-web"]);
@@ -1000,14 +1008,19 @@ test("renders service-by-pattern cells from the highest-scoring clusters and rep
   await expect(heatmap.getByLabel("Không có cụm")).toHaveText("—");
 
   await winner.hover();
-  const tooltip = page.getByRole("tooltip").filter({ hasText: "Trạng thái Anomalous" });
+  const tooltip = page.getByRole("tooltip").filter({ hasText: "Phát hiện Anomalous" });
   await expect(tooltip).toContainText("Timeout");
-  await expect(tooltip).toContainText("Trạng thái Anomalous");
+  await expect(tooltip).toContainText("Phát hiện Anomalous");
   await expect(tooltip).toContainText("Score 8.50");
   await expect(tooltip).toContainText("Số log 12");
   await expect(tooltip).toContainText("Gần nhất");
   await winner.press("Enter");
   await expect(page.getByRole("dialog", { name: "Chi tiết cụm" }).getByText("winner", { exact: true })).toBeVisible();
+
+  await page.keyboard.press("Escape");
+  await heatmap.getByRole("button", { name: "+1 cụm" }).click();
+  await page.getByRole("menuitem", { name: /lower/ }).click();
+  await expect(page.getByRole("dialog").getByText("lower", { exact: true })).toBeVisible();
 
   clusters = clusters.filter((cluster) => cluster.cluster_id === "legacy");
   await page.reload();
