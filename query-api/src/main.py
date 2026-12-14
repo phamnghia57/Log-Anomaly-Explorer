@@ -37,14 +37,14 @@ from prometheus_fastapi_instrumentator import Instrumentator
 from ingestion.src import config
 from ingestion.src.storage import LogStore, OpenSearchLogStore, StorageError, build_store
 
-from .auth import require_admin, router as auth_router
+from .auth import get_user_repository, require_admin, router as auth_router
 from .config import GIT_SHA
 from .assistant.retention import start_scheduler as start_assistant_retention
 from .assistant.router import public_router as assistant_public_router, router as assistant_router
 from .assistant.storage import ConversationRepository
 from .telemetry import setup_telemetry
 from .users import UserRepository
-from .sessions import SessionRepository
+from .sessions import SessionRepository, active_admin
 from .login_limits import LoginLimiter
 from .incident_requests import IncidentPatch, ResolveIncident
 from .incident_evidence import read_episode_evidence
@@ -401,7 +401,14 @@ def patch_cluster(request: Request, cluster_id: str, change: IncidentPatch,
             "window_to": change.window_to.astimezone(timezone.utc).isoformat(),
         }
     try:
-        return incidents.apply(cluster, change.episode_id, change.action, admin["sub"], resolution)
+        target = getattr(change, "assigned_to", None)
+        if target is not None:
+            users = get_user_repository(request)
+            if target == admin["sub"] or not active_admin(users.get(target), target):
+                raise HTTPException(422, "Select another active admin")
+        return incidents.apply(cluster, change.episode_id, change.action, admin["sub"], resolution,
+                               expected_revision=change.expected_revision, assignee=target,
+                               reason=getattr(change, "reason", None))
     except IncidentConflict as exc:
         raise HTTPException(409, str(exc)) from None
     except StorageError:

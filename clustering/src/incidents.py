@@ -19,29 +19,74 @@ def utc_timestamp(value):
     return parsed.astimezone(timezone.utc)
 
 
+def normalize_episode(source):
+    """Older episodes only recorded the admin who acknowledged them."""
+    owner = source.get("acknowledged_by")
+    history = source.get("assignment_history", [])
+    if "assignment_history" not in source and owner and source.get("acknowledged_at"):
+        history = [{"action": "acknowledge", "actor": owner, "at": source["acknowledged_at"],
+                    "from_user": None, "to_user": owner, "reason": None}]
+    return {
+        "revision": 0, "assigned_to": owner, "assigned_by": owner,
+        "assigned_at": source.get("acknowledged_at"), "assignment_history": history,
+        **source,
+    }
+
+
+def _change_owner(current, action, actor, now, assignee, reason):
+    owner = current["assigned_to"]
+    if action == "acknowledge":
+        if owner and owner != actor:
+            raise IncidentConflict("Only the assigned admin may acknowledge")
+        assignee = actor
+    elif action in {"assign", "reassign", "unassign"}:
+        if bool(owner) != (action != "assign"):
+            raise IncidentConflict("Incident ownership has changed")
+        if action != "unassign" and (not assignee or assignee in {actor, owner}):
+            raise IncidentConflict("Choose another admin")
+        if action != "assign" and not reason:
+            raise IncidentConflict("A handover reason is required")
+    else:
+        raise ValueError("Unknown incident action")
+
+    event = {"action": action, "actor": actor, "from_user": owner,
+             "to_user": assignee, "at": now, "reason": reason}
+    changes = {"assignment_history": [*current["assignment_history"], event]}
+    if assignee != owner:
+        changes.update(assigned_to=assignee, assigned_at=now if assignee else None,
+                       assigned_by=actor if assignee else None)
+    if action == "acknowledge":
+        changes.update(status="acknowledged", acknowledged_by=actor, acknowledged_at=now)
+    else:
+        # An assignment is not an acknowledgement. Resume ordinary alert evaluation.
+        changes.update(status="open", acknowledged_by=None, acknowledged_at=None)
+    return changes
+
+
 class IncidentRepository:
     def __init__(self, clusters):
         self.clusters = clusters
         self.client = clusters.client
         self.index = f"{clusters.clusters}-incidents"
-        self._detection_mapping_ready = False
+        self._mapping_ready = False
 
     def ensure_ready(self):
         fields = {name: {"type": "keyword"} for name in (
             "episode_id", "cluster_id", "service", "signature", "status", "disposition",
-            "acknowledged_by", "resolved_by",
+            "acknowledged_by", "resolved_by", "assigned_to", "assigned_by",
         )}
         fields.update({name: {"type": "date"} for name in (
-            "window_from", "window_to", "acknowledged_at", "resolved_at", "detected_at",
+            "window_from", "window_to", "acknowledged_at", "resolved_at", "detected_at", "assigned_at",
         )})
+        fields.update(revision={"type": "long"}, assignment_history={"type": "object", "enabled": False})
         fields.update(episode={"type": "integer"}, note={"type": "text", "index": False})
         self.clusters._ensure_index(self.index, fields)
-        if not self._detection_mapping_ready:
+        if not self._mapping_ready:
             try:
-                self.client.indices.put_mapping(index=self.index, body={"properties": {"detected_at": fields["detected_at"]}})
+                self.client.indices.put_mapping(index=self.index, body={"properties": fields})
             except Exception as exc:
-                raise StorageError("cannot migrate incident detection timestamp") from exc
-            self._detection_mapping_ready = True
+                raise StorageError("cannot migrate incident fields") from exc
+            self._mapping_ready = True
 
     def _get(self, episode_id):
         try:
@@ -65,7 +110,7 @@ class IncidentRepository:
         evidence = cluster
         cutoff = None
         while record:
-            current = record["_source"]
+            current = normalize_episode(record["_source"])
             if current["status"] != "resolved":
                 return current, record
             cutoff = current["resolved_at"]
@@ -92,7 +137,7 @@ class IncidentRepository:
         # Preserve the first observed evidence separately from the editable closure window.
         if evidence.get("status") in {"anomalous", "alerted"}:
             episode_data["detected_at"] = start.isoformat()
-        return episode_data
+        return normalize_episode(episode_data)
 
     def current(self, cluster):
         return self._current(cluster)[0]
@@ -116,7 +161,7 @@ class IncidentRepository:
             hits = result["hits"]["hits"]
         except Exception as exc:
             raise StorageError("cannot list incident episodes") from exc
-        history = [hit["_source"] for hit in hits[:limit]]
+        history = [normalize_episode(hit["_source"]) for hit in hits[:limit]]
         return {"current": current, "history": history,
                 "next_before": history[-1]["episode"] if len(hits) > limit else None}
 
@@ -129,7 +174,7 @@ class IncidentRepository:
         if (not episode or episode["cluster_id"] != cluster["cluster_id"]
                 or episode["status"] != "resolved" or episode["episode"] >= current["episode"]):
             return None
-        return episode, False
+        return normalize_episode(episode), False
 
     def episode_evidence_window(self, cluster, episode_id):
         selection = self.find_episode(cluster, episode_id)
@@ -154,7 +199,7 @@ class IncidentRepository:
         ids = [cluster["cluster_id"] for cluster in clusters]
         try:
             response = self.client.search(index=self.index, ignore_unavailable=True, body={
-                "size": len(ids),
+                "size": len(ids), "_source": {"excludes": ["assignment_history", "note"]},
                 "query": {"terms": {"cluster_id": ids}},
                 "collapse": {"field": "cluster_id"},
                 "sort": [{"episode": {"order": "desc", "unmapped_type": "integer"}}],
@@ -180,30 +225,34 @@ class IncidentRepository:
                                                  evidence[cluster_id], episode["resolved_at"])
             elif cluster["status"] != "normal" or cluster_id in evidence:
                 episode = self._open_episode(cluster, 1, cluster)
-            episodes[cluster_id] = episode
+            episodes[cluster_id] = normalize_episode(episode) if episode else None
         return episodes
 
-    def apply(self, cluster, episode_id, action, actor, resolution=None):
+    def apply(self, cluster, episode_id, action, actor, resolution=None, *,
+              expected_revision=None, assignee=None, reason=None):
         self.ensure_ready()
         for _ in range(8):
             current, record = self._current(cluster)
             if current["episode_id"] != episode_id:
                 raise IncidentConflict("Incident episode has changed")
             now = datetime.now(timezone.utc).isoformat(timespec="milliseconds")
-            if action == "acknowledge":
-                if current["status"] == "acknowledged":
+            if current["status"] == "resolved":
+                if action == "resolve" and all(current[field] == value for field, value in resolution.items()):
                     return current
-                if current["status"] != "open":
-                    raise IncidentConflict("Incident has already been resolved")
-                changes = {"status": "acknowledged", "acknowledged_by": actor, "acknowledged_at": now}
-            else:
-                if current["status"] == "resolved":
-                    if all(current[field] == value for field, value in resolution.items()):
-                        return current
-                    raise IncidentConflict("Incident has already been resolved")
+                raise IncidentConflict("Incident has already been resolved")
+            if (action == "acknowledge" and current["status"] == "acknowledged"
+                    and current["acknowledged_by"] == actor):
+                return current
+            # Preserve the precondition across OpenSearch create/index retries.
+            if expected_revision is None:
+                expected_revision = current["revision"]
+            if expected_revision != current["revision"]:
+                raise IncidentConflict("Incident was changed concurrently")
+            if action == "resolve":
                 changes = {**resolution, "status": "resolved", "resolved_by": actor, "resolved_at": now}
-
-            updated = {**current, **changes}
+            else:
+                changes = _change_owner(current, action, actor, now, assignee, reason)
+            updated = {**current, **changes, "revision": current["revision"] + 1}
             try:
                 if record is None:
                     self.client.create(index=self.index, id=episode_id, body=updated, refresh="wait_for")

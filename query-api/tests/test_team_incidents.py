@@ -1,0 +1,112 @@
+import importlib
+from concurrent.futures import ThreadPoolExecutor
+from threading import Barrier
+from unittest.mock import Mock
+
+import pytest
+from fastapi.testclient import TestClient
+
+from clustering.src.incidents import IncidentConflict, IncidentRepository
+
+fake_client = importlib.import_module("query-api.tests.fake_opensearch").fake_client
+
+main = importlib.import_module("query-api.src.main")
+CLUSTER = {"cluster_id": "abc", "first_seen": "2026-01-01T00:00:00Z",
+           "last_seen": "2026-01-01T00:01:00Z", "status": "alerted"}
+
+
+@pytest.fixture
+def repo():
+    store = Mock(clusters="clusters")
+    store.client, _ = fake_client()
+    store.client.search.return_value = {"hits": {"hits": []}}
+    store.first_anomaly_after.return_value = None
+    return IncidentRepository(store)
+
+
+def test_handover_and_recurrence(repo):
+    def apply(action, actor, **options):
+        return repo.apply(CLUSTER, "abc:1", action, actor, **options)
+
+    pending = apply("assign", "a", assignee="b", expected_revision=0)
+    assert pending["status"] == "open" and pending["assigned_by"] == "a"
+    with pytest.raises(IncidentConflict):
+        apply("acknowledge", "a")
+    accepted = apply("acknowledge", "b")
+    assert accepted["assigned_by"] == "a" and accepted["acknowledged_by"] == "b"
+    assert apply("acknowledge", "b") == accepted
+    with pytest.raises(IncidentConflict):
+        apply("reassign", "a", assignee="c", reason="stale", expected_revision=1)
+    moved = apply("reassign", "a", assignee="c", reason="shift", expected_revision=2)
+    assert moved["status"] == "open" and moved["acknowledged_at"] is None
+    released = apply("unassign", "b", reason="off duty", expected_revision=3)
+    assert released["assigned_to"] is None and released["status"] == "open"
+    assert released["assignment_history"][-1] == {
+        "action": "unassign", "actor": "b", "from_user": "c", "to_user": None,
+        "reason": "off duty", "at": released["assignment_history"][-1]["at"],
+    }
+    apply("acknowledge", "c")
+    closed = apply("resolve", "a", resolution={"note": "done"})
+    assert closed["assigned_to"] == "c" and closed["resolved_by"] == "a"
+    assert len(closed["assignment_history"]) == 5
+    with pytest.raises(IncidentConflict):
+        apply("unassign", "b", reason="late")
+    repo.clusters.first_anomaly_after.return_value = CLUSTER
+    new = repo.current(CLUSTER)
+    assert new["episode_id"] == "abc:2" and new["assigned_to"] is None
+    assert new["revision"] == 0 and new["assignment_history"] == []
+
+
+def test_legacy_acknowledgement_preserved(repo):
+    legacy = {**CLUSTER, "episode_id": "abc:1", "episode": 1, "status": "acknowledged",
+              "acknowledged_by": "a", "acknowledged_at": CLUSTER["last_seen"]}
+    repo.client.create(index=repo.index, id="abc:1", body=legacy)
+    assert repo.current(CLUSTER)["assigned_to"] == "a"
+    result = repo.apply(CLUSTER, "abc:1", "unassign", "b", reason="offline", expected_revision=0)
+    assert result["assignment_history"][0]["actor"] == "a"
+
+
+def test_concurrent_claims_only_one_wins(repo):
+    create = repo.client.create.side_effect
+    both_ready = Barrier(2)
+
+    def synchronized(**kwargs):
+        both_ready.wait(timeout=5)
+        return create(**kwargs)
+
+    repo.client.create.side_effect = synchronized
+
+    def claim(actor):
+        try:
+            return repo.apply(CLUSTER, "abc:1", "acknowledge", actor, expected_revision=0)["assigned_to"]
+        except IncidentConflict:
+            return None
+
+    with ThreadPoolExecutor(2) as pool:
+        results = list(pool.map(claim, ["a", "b"]))
+    assert results.count(None) == 1
+    assert repo.current(CLUSTER)["assigned_to"] in results
+
+
+def test_assignment_permissions_and_preconditions(repo, admin_auth, monkeypatch):
+    client = TestClient(main.app)
+    repo.clusters.get_cluster.return_value = CLUSTER
+    monkeypatch.setattr(main, "cluster_store", repo.clusters)
+    monkeypatch.setattr(main.app.state, "incident_repository", repo, raising=False)
+    users = main.app.state.user_repository
+    for name in ("other", "disabled", "viewer"):
+        users.client.create(index=users.index, id=name, body={
+            "username": name, "role": "viewer" if name == "viewer" else "admin", "enabled": name != "disabled",
+        })
+    path = "/clusters/abc"
+    payload = {"episode_id": "abc:1", "action": "assign", "assigned_to": "other"}
+    assert client.patch(path, json=payload).status_code == 401
+    client.headers.update(admin_auth)
+    assert client.patch(path, json=payload).status_code == 422
+    payload["expected_revision"] = 0
+    for name in ("disabled", "viewer", "missing", "test-admin"):
+        assert client.patch(path, json={**payload, "assigned_to": name}).status_code == 422
+    assert client.patch(path, json=payload).json()["assigned_by"] == "test-admin"
+    assert client.patch(path, json=payload).status_code == 409
+    assert client.patch(path, json={**payload, "action": "reassign", "reason": " "}).status_code == 422
+    assert client.patch(path, json={"episode_id": "abc:1", "action": "acknowledge"}).status_code == 409
