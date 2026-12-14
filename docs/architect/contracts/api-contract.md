@@ -88,6 +88,21 @@ Danh tính của người xem lấy từ phiên đăng nhập.
 Nếu kho incident không khả dụng, `needs_attention` và `resolved` trả HTTP 503
 với `error: incident_storage_unavailable`. `all` vẫn trả dữ liệu cụm với `incident_available: false`.
 
+### `GET /clusters/triage/notifications`
+
+Chuông hiển thị các đợt `open` có `assigned_to` trùng với `sub` của JWT admin.
+Không nhận tên tài khoản từ client. Kết quả độc lập với bộ lọc và khoảng thời gian
+Dashboard. Đọc danh sách không thay đổi trạng thái hoặc quy tắc gửi cảnh báo.
+
+- `limit` mặc định 8, tối đa 25. `offset` mặc định 0. Tổng hai tham số tối đa 10.000.
+- `total` đếm toàn bộ việc chờ người đăng nhập nhận. `items` xếp theo `assigned_at`
+  giảm dần, sau đó `episode_id` tăng dần. Mỗi mục gồm `cluster_id`, `episode_id`,
+  `episode`, `revision`, `service`, `signature`, `assigned_by` và `assigned_at`.
+- Trả `Cache-Control: private, no-store`. Lỗi kho sự cố hoặc kết quả thiếu trả 503.
+  Phiên không hợp lệ trả 401. Tham số phân trang sai trả 422.
+- Khi tiếp nhận, chuyển sang người khác, trả việc hoặc đóng, mục sẽ rời danh sách.
+  Đợt mới chỉ hiện khi được giao lại.
+
 ### `GET /clusters/triage/assignees`
 
 Yêu cầu Bearer JWT admin. Trả `{ viewer, usernames }` gồm tên người đăng nhập và các tên admin còn hoạt động.

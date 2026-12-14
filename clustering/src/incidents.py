@@ -192,6 +192,33 @@ class IncidentRepository:
             end = min(end, utc_timestamp(episode["resolved_at"]))
         return start, end
 
+    def pending_assignments(self, username, *, limit, offset):
+        """Open episodes are always current. A recurrence requires a resolved predecessor."""
+        fields = ["cluster_id", "episode_id", "episode", "revision", "service", "signature",
+                  "assigned_by", "assigned_at"]
+        try:
+            result = self.client.search(index=self.index, ignore_unavailable=True, body={
+                "_source": fields,
+                "from": offset, "size": limit, "track_total_hits": True,
+                "query": {"bool": {"filter": [
+                    {"term": {"assigned_to": username}},
+                    {"term": {"status": "open"}},
+                ]}},
+                "sort": [
+                    {"assigned_at": {"order": "desc", "unmapped_type": "date"}},
+                    {"episode_id": {"order": "asc", "unmapped_type": "keyword"}},
+                ],
+            })
+            if result.get("timed_out") or result.get("_shards", {}).get("failed"):
+                raise StorageError("incomplete assignment search")
+            hits = result["hits"]
+            return {
+                "total": hits["total"]["value"],
+                "items": [{key: hit["_source"][key] for key in fields} for hit in hits["hits"]],
+            }
+        except Exception as exc:
+            raise StorageError("cannot read pending assignments") from exc
+
     def current_batch(self, clusters):
         """Read the latest persisted episode and any recurrence for one batch of clusters."""
         if not clusters:

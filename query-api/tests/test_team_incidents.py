@@ -156,3 +156,53 @@ def test_team_filters_and_counts_before_pagination(repo, admin_auth, monkeypatch
     assert query(work="unassigned")["clusters"][0]["cluster_id"] == "3"
     assert query(status="normal")["mode_counts"]["all"] == 0
     assert client.get("/clusters/triage?mode=all&work=mine").status_code == 422
+
+
+def test_notifications_only_query_waiting_work_for_verified_admin(repo, admin_auth, monkeypatch):
+    client = TestClient(main.app)
+    monkeypatch.setattr(main.app.state, "incident_repository", repo, raising=False)
+    path = "/clusters/triage/notifications"
+    assert client.get(path).status_code == 401
+    repo.client.search.assert_not_called()
+    client.headers.update(admin_auth)
+    for invalid in ("limit=0", "limit=26", "offset=-1", "offset=9999&limit=2"):
+        assert client.get(f"{path}?{invalid}").status_code == 422
+
+    item = {"cluster_id": "abc", "episode_id": "abc:2", "episode": 2, "revision": 3,
+            "service": "checkout", "signature": "failed", "assigned_by": "linh",
+            "assigned_at": "2026-01-01T00:00:00Z"}
+    repo.client.search.return_value = {"hits": {
+        "total": {"value": 19},
+        "hits": [{"_source": {**item, "assignment_history": ["private"], "note": "internal"}}],
+    }}
+    result = client.get(f"{path}?assignee=linh&limit=1&offset=8")
+    assert result.status_code == 200
+    assert result.headers["Cache-Control"] == "private, no-store"
+    assert result.json() == {"total": 19, "items": [item]}
+    repo.client.search.assert_called_once()
+    query = repo.client.search.call_args.kwargs
+    assert query["index"] == repo.index
+    body = query["body"]
+    assert set(body["_source"]) == set(item)
+    assert body["from"] == 8 and body["size"] == 1 and body["track_total_hits"]
+    assert body["query"]["bool"]["filter"] == [
+        {"term": {"assigned_to": "test-admin"}}, {"term": {"status": "open"}},
+    ]
+    assert [list(field) for field in body["sort"]] == [["assigned_at"], ["episode_id"]]
+    repo.clusters.iter_triage_batches.assert_not_called()
+    repo.client.get.assert_not_called()
+
+
+def test_notifications_distinguish_empty_from_unavailable(repo, admin_auth, monkeypatch):
+    client = TestClient(main.app, headers=admin_auth)
+    path = "/clusters/triage/notifications"
+    monkeypatch.setattr(main.app.state, "incident_repository", None, raising=False)
+    assert client.get(path).status_code == 503
+    main.app.state.incident_repository = repo
+    empty = {"hits": {"total": {"value": 0}, "hits": []}}
+    repo.client.search.side_effect = [empty, {**empty, "timed_out": True},
+                                      {**empty, "_shards": {"failed": 1}}, RuntimeError("private")]
+    assert client.get(path).json() == {"total": 0, "items": []}
+    for _ in range(3):
+        result = client.get(path)
+        assert result.status_code == 503 and "private" not in result.text

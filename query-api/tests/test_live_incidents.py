@@ -310,3 +310,37 @@ def test_assistant_scopes_upgrade_strict_mapping_and_expire_independently(stack,
         assert repo.get(cluster_id, episode_id=second) is not None
     finally:
         repo.client.indices.delete(index=index, ignore=[404])
+
+
+def test_pending_notifications_follow_the_assignee_with_real_search(stack):
+    client, state, auth = stack
+    path = "/clusters/auth-test-cluster"
+    inbox = "/clusters/triage/notifications"
+    password = secrets.token_urlsafe(32)
+    state.user_repository.create_admin("second-admin", password)
+    login = client.post("/auth/login", headers={"X-CSRF-Protection": "1"},
+                        json={"username": "second-admin", "password": password})
+    other = {"Authorization": "Bearer " + login.json()["token"]}
+    episode_id = client.get(path, headers=auth).json()["incident"]["episode_id"]
+
+    def change(headers, revision, action, **values):
+        result = client.patch(path, headers=headers, json={
+            "episode_id": episode_id, "expected_revision": revision, "action": action, **values,
+        })
+        assert result.status_code == 200, result.text
+
+    empty = {"total": 0, "items": []}
+    assert client.get(inbox, headers=auth).json() == empty
+    change(auth, 0, "assign", assigned_to="second-admin")
+    assert client.get(inbox, headers=auth).json() == empty
+    item = client.get(inbox, headers=other).json()["items"][0]
+    assert item["episode_id"] == episode_id and item["assigned_by"] == "test-admin"
+    change(other, 1, "reassign", assigned_to="test-admin", reason="handover")
+    assert client.get(inbox, headers=other).json() == empty
+    assert client.get(inbox, headers=auth).json()["items"][0]["revision"] == 2
+    change(auth, 2, "acknowledge")
+    assert client.get(inbox, headers=auth).json() == empty
+    change(auth, 3, "reassign", assigned_to="second-admin", reason="new shift")
+    assert client.get(inbox, headers=other).json()["total"] == 1
+    change(auth, 4, "unassign", reason="released")
+    assert client.get(inbox, headers=other).json() == empty

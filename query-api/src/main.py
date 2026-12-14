@@ -324,6 +324,25 @@ def list_clusters(
     return {"total": len(results), "clusters": results}
 
 
+@app.get("/clusters/triage/notifications")
+def assignment_notifications(
+    request: Request,
+    admin: dict = Depends(require_admin),
+    limit: int = Query(default=8, ge=1, le=25),
+    offset: int = Query(default=0, ge=0),
+):
+    if offset + limit > 10_000:
+        raise HTTPException(422, "Assignment page exceeds the search window")
+    incidents = getattr(request.app.state, "incident_repository", None)
+    if incidents is None:
+        raise HTTPException(503, "Incident storage unavailable")
+    try:
+        page = incidents.pending_assignments(admin["sub"], limit=limit, offset=offset)
+    except StorageError:
+        raise HTTPException(503, "Incident storage unavailable") from None
+    return JSONResponse(content=page, headers={"Cache-Control": "private, no-store"})
+
+
 @app.get("/clusters/triage/assignees")
 def list_assignees(request: Request, admin: dict = Depends(require_admin)):
     try:
