@@ -2,7 +2,7 @@ import { Suspense, lazy, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import { useCluster, useClusterHistory } from "@/lib/queries";
 import { formatDateTime } from "@/lib/format";
-import { getJaegerTraceUrl } from "@/lib/api";
+import { getJaegerTraceUrl, type IncidentEpisode } from "@/lib/api";
 import { AppShell } from "@/components/layout/AppShell";
 import { readAutoRefresh } from "@/components/dashboard/auto-refresh";
 import { clusterLogCount } from "@/components/dashboard/cluster-views/types";
@@ -10,6 +10,10 @@ import { ClusterStatusBadge } from "@/components/StatusBadge";
 import { CopyValue } from "@/components/CopyValue";
 import { LogTable } from "@/components/LogTable";
 import { IncidentActions } from "@/components/incident/IncidentActions";
+import { IncidentEpisodes } from "@/components/incident/IncidentEpisodes";
+import { IncidentEvidence } from "@/components/incident/IncidentEvidence";
+import { IncidentTimeline } from "@/components/incident/IncidentTimeline";
+import { Badge } from "@/components/ui/badge";
 import { Card, CardContent } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -20,6 +24,11 @@ const TRACE_PREVIEW_COUNT = 40;
 const LOGS_PAGE_SIZE = 100;
 // Tran `logs_limit` cua API - xin qua muc nay API tra 422, nen phai chan o day.
 const LOGS_MAX = 1000;
+const INCIDENT_STATUS_LABELS: Record<IncidentEpisode["status"], string> = {
+  open: "Chưa tiếp nhận",
+  acknowledged: "Đã tiếp nhận",
+  resolved: "Đã đóng",
+};
 
 // Tach rieng chunk ECharts, cung ly do voi AnomalyScoreChart o DashboardPage.
 const ClusterScoreHistoryChart = lazy(() =>
@@ -39,6 +48,8 @@ export function ClusterDetailPage() {
   const navigate = useNavigate();
   const [showAllTraces, setShowAllTraces] = useState(false);
   const [logsLimit, setLogsLimit] = useState(LOGS_PAGE_SIZE);
+  const [selection, setSelection] = useState<{ clusterId: string; episode: IncidentEpisode }>();
+  const archived = selection?.clusterId === id ? selection?.episode : undefined;
 
   // Dung chung lua chon tu lam moi voi Dashboard (ke ca "Tat").
   const [autoRefreshMs] = useState(readAutoRefresh);
@@ -69,12 +80,43 @@ export function ClusterDetailPage() {
           </div>
         )}
 
-        {cluster && (
+        {cluster && <IncidentEpisodes key={cluster.cluster_id} clusterId={cluster.cluster_id}
+          current={cluster.incident ?? null} selected={archived} refreshMs={autoRefreshMs}
+          onSelect={(episode) => setSelection(episode ? { clusterId: cluster.cluster_id, episode } : undefined)} />}
+
+        {cluster && archived && (
+          <>
+            <Card className="py-5">
+              <CardContent className="space-y-3 px-5">
+                <h2 className="font-semibold">Đợt #{archived.episode} · Đã đóng</h2>
+                <p className="text-xs text-muted-foreground">Đợt trước · Chỉ đọc</p>
+                <IncidentTimeline episode={archived} />
+              </CardContent>
+            </Card>
+            <IncidentEvidence key={archived.episode_id} clusterId={cluster.cluster_id}
+              episode={archived} service={cluster.service} />
+          </>
+        )}
+
+        {cluster && !archived && (
           <>
             <Card className="py-5">
               <CardContent className="px-5">
+                <dl className="mb-3 flex flex-wrap gap-x-5 gap-y-2 text-xs">
+                  <div className="flex items-center gap-2">
+                    <dt className="text-muted-foreground">Phát hiện</dt>
+                    <dd><ClusterStatusBadge status={cluster.status} /></dd>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <dt className="text-muted-foreground">Xử lý</dt>
+                    <dd>
+                      <Badge variant="secondary" role="status" aria-label="Trạng thái xử lý">
+                        {cluster.incident ? INCIDENT_STATUS_LABELS[cluster.incident.status] : "Chưa khả dụng"}
+                      </Badge>
+                    </dd>
+                  </div>
+                </dl>
                 <div className="mb-3 flex flex-wrap items-center gap-3">
-                  <ClusterStatusBadge status={cluster.status} />
                   <span className="min-w-0 [overflow-wrap:anywhere] font-mono text-xs text-muted-foreground">{cluster.cluster_id}</span>
                   <CopyValue value={cluster.cluster_id} label="cluster ID" />
                   <CopyValue value={window.location.href} label="liên kết" />
@@ -154,6 +196,9 @@ export function ClusterDetailPage() {
               </CardContent>
             </Card>
 
+            {cluster.incident && <IncidentEvidence key={cluster.incident.episode_id}
+              clusterId={cluster.cluster_id} episode={cluster.incident} service={cluster.service} />}
+
             {history && history.points.length > 0 && (
               <div className="grafana-panel min-w-0 rounded-xl border bg-card p-4 sm:p-6">
                 <h2 className="mb-3 text-sm font-semibold text-muted-foreground">
@@ -202,11 +247,12 @@ export function ClusterDetailPage() {
               )}
             </section>
 
-            <Suspense fallback={<Skeleton className="h-[28rem]" />}>
-              <AssistantPanel clusterId={cluster.cluster_id} />
-            </Suspense>
           </>
         )}
+        {cluster && <Suspense fallback={<Skeleton className="h-[28rem]" />}>
+          <AssistantPanel key={cluster.cluster_id} clusterId={cluster.cluster_id}
+            episode={archived ?? cluster.incident ?? undefined} archived={Boolean(archived)} />
+        </Suspense>}
       </div>
     </AppShell>
   );

@@ -1,11 +1,14 @@
 import { Suspense, lazy, useEffect, useMemo, useRef, useState } from "react";
+import { useQueryClient } from "@tanstack/react-query";
 import type { ClusterStatus } from "@/lib/api";
-import { useClusteringHeartbeat, useClusters } from "@/lib/queries";
+import { CLUSTER_TRIAGE_QUERY_KEY, useClusteringHeartbeat, useClusters } from "@/lib/queries";
 import { AppShell } from "@/components/layout/AppShell";
 import { StatCards } from "@/components/dashboard/StatCards";
 import { ClusterViewsSection } from "@/components/dashboard/ClusterViewsSection";
 import { crossFilterClusters } from "@/components/dashboard/facet-filters";
 import { readAutoRefresh, saveAutoRefresh } from "@/components/dashboard/auto-refresh";
+import { useClusterTriage } from "@/components/dashboard/cluster-views/use-cluster-triage";
+import { useClusterView } from "@/components/dashboard/cluster-views/use-cluster-view";
 import {
   TimeRangeControl, sinceFromRange, type TimeRangeKey,
 } from "@/components/dashboard/TimeRangeControl";
@@ -22,6 +25,8 @@ export function DashboardPage() {
   const [service, setService] = useState<string | "all">("all");
   const [range, setRange] = useState<TimeRangeKey>("24h");
   const [autoRefreshMs, setAutoRefreshMs] = useState(readAutoRefresh);
+  const { view, selectView } = useClusterView();
+  const queryClient = useQueryClient();
 
   // QUAN TRONG: khong goi sinceFromRange(range) truc tiep trong than ham render.
   // No doc Date.now() nen moi lan render ra 1 chuoi ISO khac nhau -> queryKey
@@ -30,13 +35,18 @@ export function DashboardPage() {
   // nay). useMemo khoa `since` lai, chi tinh lai khi NGUOI DUNG doi `range`.
   const since = useMemo(() => sinceFromRange(range), [range]);
   const { data, dataUpdatedAt, isLoading, isFetching, isError, error, refetch } = useClusters(since, autoRefreshMs);
+  const tableActive = view === "table";
+  const triage = useClusterTriage({ since, status, service, enabled: tableActive, autoRefreshMs });
   const { data: lastProcessedAt } = useClusteringHeartbeat(autoRefreshMs === false || !data ? false : 5_000);
   const seenHeartbeat = useRef<string | null | undefined>(undefined);
   useEffect(() => {
     if (lastProcessedAt === undefined) return;
-    if (seenHeartbeat.current !== undefined && seenHeartbeat.current !== lastProcessedAt) void refetch();
+    if (seenHeartbeat.current !== undefined && seenHeartbeat.current !== lastProcessedAt) {
+      void refetch();
+      void queryClient.invalidateQueries({ queryKey: CLUSTER_TRIAGE_QUERY_KEY });
+    }
     seenHeartbeat.current = lastProcessedAt;
-  }, [lastProcessedAt, refetch]);
+  }, [lastProcessedAt, refetch, queryClient]);
 
   // Loc hien thi theo status + service o client (data da tai day du trong
   // khoang thoi gian). Cross-filter: moi facet dem tren tap DA LOC BOI FACET
@@ -61,8 +71,11 @@ export function DashboardPage() {
               setAutoRefreshMs(ms);
               saveAutoRefresh(ms);
             }}
-            onRefresh={() => refetch()}
-            isFetching={isFetching}
+            onRefresh={() => {
+              void refetch();
+              void queryClient.invalidateQueries({ queryKey: CLUSTER_TRIAGE_QUERY_KEY });
+            }}
+            isFetching={isFetching || (tableActive && triage.isFetching)}
           />
         </div>
 
@@ -94,6 +107,7 @@ export function DashboardPage() {
         )}
 
         <ClusterViewsSection
+          view={view} selectView={selectView} triage={triage}
           facets={facets} status={status} service={service}
           onStatusChange={setStatus} onServiceChange={setService}
           since={since} listUpdatedAt={dataUpdatedAt} isLoading={isLoading}

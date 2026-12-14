@@ -1,14 +1,15 @@
-import type { ClusterHistoryPoint, ClusterRecord } from "@/lib/api";
+import type { ClusterHistoryPoint, ClusterRecord, IncidentHandling } from "@/lib/api";
 
 export type ClusterView = "card" | "table" | "heatmap" | "radar";
 
 export type DashboardCluster = ClusterRecord & {
   history?: readonly ClusterHistoryPoint[];
+  handling?: IncidentHandling | null;
 };
 
 export interface ClusterViewProps {
   clusters: readonly DashboardCluster[];
-  onSelect: (clusterId: string) => void;
+  onSelect: (clusterId: string, trigger: HTMLElement | SVGElement) => void;
 }
 
 export const CLUSTER_STATUS_ACCENT: Record<ClusterRecord["status"], string> = {

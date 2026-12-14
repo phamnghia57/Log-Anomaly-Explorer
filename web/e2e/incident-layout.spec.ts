@@ -1,4 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
+import type { AssistantMessage, IncidentEpisode } from "../src/lib/api";
 
 const clusterId = "layout-fixture";
 const traceId = "0123456789abcdef0123456789abcdef";
@@ -19,9 +20,16 @@ const savedReply = [
   ...Array.from({ length: 35 }, () => "Nội dung cho phép đọc lại tin nhắn cũ."),
 ].join("\n");
 
-async function mockIncident(page: Page, replyReady = Promise.resolve()) {
+async function mockIncident(
+  page: Page,
+  replyReady = Promise.resolve(),
+  fixture?: { messages: AssistantMessage[]; incident: IncidentEpisode },
+) {
   const now = new Date().toISOString();
-  const messages = [
+  const incident = fixture?.incident ?? {
+    episode_id: `${clusterId}:1`, episode: 1, status: "open", window_from: now, window_to: now,
+  };
+  const messages = fixture?.messages ?? [
     { role: "user", content: "**văn bản người dùng**", created_at: now },
     { role: "assistant", content: savedReply, created_at: now },
   ];
@@ -31,7 +39,9 @@ async function mockIncident(page: Page, replyReady = Promise.resolve()) {
     metadata: index === 0 ? { method: "POST" } : undefined,
   }));
   await page.route("**/api/**", async (route) => {
-    const path = new URL(route.request().url()).pathname;
+    const { pathname: path, searchParams } = new URL(route.request().url());
+    const episodeId = searchParams.get("episode_id");
+    const scope = episodeId ? { episode_id: episodeId } : {};
     if (path === "/api/auth/refresh") {
       return route.fulfill({ json: {
         token: "layout-test", session_id: "layout-session",
@@ -42,19 +52,20 @@ async function mockIncident(page: Page, replyReady = Promise.resolve()) {
       await replyReady;
       const content = ["**Kết luận mới**", ...Array(20).fill("Bằng chứng từ log mới.")].join("\n\n");
       const reply = { role: "assistant", content, created_at: now };
-      const conversation = { cluster_id: clusterId, messages: [...messages, reply] };
+      const conversation = { cluster_id: clusterId, ...scope, messages: [...messages, reply] };
       return route.fulfill({
         contentType: "text/event-stream",
         body: `data: ${JSON.stringify({ delta: reply.content })}\n\ndata: ${JSON.stringify({ conversation })}\n\n`,
       });
     }
-    if (path.endsWith("/conversation")) return route.fulfill({ json: { cluster_id: clusterId, messages } });
+    if (path.endsWith("/conversation")) return route.fulfill({ json: { cluster_id: clusterId, ...scope, messages } });
     if (path.endsWith("/history")) return route.fulfill({ json: { cluster_id: clusterId, points: [] } });
     if (path === `/api/clusters/${clusterId}`) {
       return route.fulfill({ json: {
         cluster_id: clusterId, status: "anomalous", service: "demo-web",
         signature: "LongIncidentPattern".repeat(22), score: 9, log_ids: logs.map(log => log.log_id),
         first_seen: now, last_seen: now, trace_ids: [traceId], logs, logs_total: 150,
+        incident,
       } });
     }
     return route.fulfill({ json: {} });
@@ -103,6 +114,9 @@ test("Incident View scrolls the page from a virtualized log table to formatted c
   const header = page.locator("main header");
   const prompt = page.getByPlaceholder("Hỏi về nguyên nhân, cách sửa…");
   await expect(page.getByRole("heading", { name: "Điều tra với AI Assistant" })).toBeAttached();
+  const assistant = page.getByRole("region", { name: "Điều tra với AI Assistant" });
+  await expect(assistant.getByText(/Hội thoại theo đợt #1/)).toBeVisible();
+  await expect(assistant.getByText(/Đợt đang xem bắt đầu lúc/)).toBeVisible();
   expect(await page.evaluate(() => window.scrollY)).toBe(0);
   await page.getByRole("heading", { name: /Log trong cụm/ }).scrollIntoViewIfNeeded();
   await expect(page.locator("tbody tr").first()).toBeVisible();
@@ -124,6 +138,68 @@ test("Incident View scrolls the page from a virtualized log table to formatted c
     ).length
   )).toBe(0);
   expect(resizeErrors).toEqual([]);
+});
+
+test.describe("assistant conversation timestamps", () => {
+  test.use({ timezoneId: "Asia/Ho_Chi_Minh" });
+
+  test("shows earlier messages and adds the latest timestamp only after the stream is saved", async ({ page }) => {
+    const windowFrom = "2026-12-05T17:03:00Z";
+    const messages = [
+      { role: "user", content: "Câu hỏi đã lưu", created_at: "2026-12-05T16:58:00Z" },
+      { role: "assistant", content: "Kết luận cũ", created_at: "2026-12-05T16:59:00Z" },
+      { role: "user", content: "Tin nhắn cũ thiếu ngày", created_at: "" },
+      { role: "assistant", content: "Ngày lưu không hợp lệ", created_at: "invalid" },
+    ] satisfies AssistantMessage[];
+    const reply = { role: "assistant", content: "**Kết luận mới**", created_at: "2026-12-05T17:08:00Z" };
+    await mockIncident(page, undefined, { messages, incident: {
+      episode_id: `${clusterId}:2`, episode: 2, status: "open", window_from: windowFrom, window_to: "2026-12-05T17:06:00Z",
+    } });
+    await page.addInitScript(({ clusterId, messages, reply }) => {
+      const originalFetch = window.fetch.bind(window);
+      window.fetch = (input, init) => {
+        const url = input instanceof Request ? input.url : String(input);
+        const parsed = new URL(url, window.location.href);
+        if (!parsed.pathname.endsWith(`/assistant/clusters/${clusterId}/conversation/messages`)) {
+          return originalFetch(input, init);
+        }
+        const stream = new ReadableStream({
+          start(controller) {
+            const send = (event: object) =>
+              controller.enqueue(new TextEncoder().encode(`data: ${JSON.stringify(event)}\n\n`));
+            send({ delta: reply.content });
+            window.addEventListener("assistant-test-save", () => {
+              send({ conversation: { cluster_id: clusterId, episode_id: parsed.searchParams.get("episode_id"), messages: [...messages, reply] } });
+              controller.close();
+            }, { once: true });
+          },
+        });
+        return Promise.resolve(new Response(stream, { headers: { "Content-Type": "text/event-stream" } }));
+      };
+    }, { clusterId, messages, reply });
+
+    await page.goto(`/clusters/${clusterId}`);
+    const assistant = page.getByRole("region", { name: "Điều tra với AI Assistant" });
+    await expect(assistant.getByText(/Hội thoại theo đợt #2/)).toBeVisible();
+    const timestamp = (value: string) => assistant.locator(`time[datetime="${value}"]`);
+    await expect(timestamp(windowFrom)).toHaveText("06/12/2026 00:03:00");
+    await expect(assistant.getByText("Câu hỏi đã lưu", { exact: true })).toBeVisible();
+    await expect(timestamp(messages[0].created_at)).toHaveText("05/12/2026 23:58:00");
+    await expect(timestamp(messages[1].created_at)).toHaveText("05/12/2026 23:59:00");
+    await expect(assistant.getByText("Không rõ thời điểm", { exact: true })).toHaveCount(2);
+
+    await assistant.getByPlaceholder("Hỏi về nguyên nhân, cách sửa…").fill("Kiểm tra đợt mới");
+    await assistant.getByRole("button", { name: "Gửi câu hỏi" }).click();
+    await expect(assistant.getByText("AI đang trả lời…", { exact: true })).toBeVisible();
+    await expect(assistant.locator("strong", { hasText: "Kết luận mới" })).toBeVisible();
+    await expect(timestamp(reply.created_at)).toHaveCount(0);
+    await expect(assistant.getByText("Không rõ thời điểm", { exact: true })).toHaveCount(2);
+
+    await page.evaluate(() => window.dispatchEvent(new Event("assistant-test-save")));
+    await expect(timestamp(reply.created_at)).toHaveText("06/12/2026 00:08:00");
+    await expect(assistant.getByText("AI đang trả lời…", { exact: true })).toBeHidden();
+    await expect(assistant.getByText("Câu hỏi đã lưu", { exact: true })).toBeVisible();
+  });
 });
 
 test("incident log messages stay aligned and can open details on narrow screens", async ({ page }) => {

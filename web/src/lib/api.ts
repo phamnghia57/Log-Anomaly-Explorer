@@ -56,15 +56,33 @@ export type IncidentDisposition = "confirmed_incident" | "false_positive";
 
 export interface IncidentEpisode {
   episode_id: string;
+  episode?: number;
   status: "open" | "acknowledged" | "resolved";
   window_from: string;
   window_to: string;
+  detected_at?: string;
   acknowledged_at?: string;
   acknowledged_by?: string;
   resolved_at?: string;
   resolved_by?: string;
   disposition?: IncidentDisposition;
   note?: string;
+}
+
+export interface IncidentEpisodePage {
+  current: IncidentEpisode;
+  history: IncidentEpisode[];
+  next_before: number | null;
+}
+
+export interface EpisodeEvidence {
+  window_from: string;
+  window_to: string;
+  logs: StructuredLog[];
+  missing_logs: number;
+  traces: { trace_id: string; status: "available" | "not_found" | "unavailable" | "unconfigured" }[];
+  incomplete: boolean;
+  truncated: boolean;
 }
 
 export type IncidentAction =
@@ -89,6 +107,29 @@ export interface ClusterRecord {
   // nhieu log chua tai (GET /clusters/{id} phan trang `logs`).
   logs_total?: number;
   incident?: IncidentEpisode | null;
+}
+
+export type TriageMode = "needs_attention" | "resolved" | "all";
+export type TriageSortField = "last_seen" | "score" | "logs";
+export type TriageSort = { field: TriageSortField; direction: "asc" | "desc" };
+export type IncidentHandling = Pick<IncidentEpisode, "episode_id" | "status"> & { resolved_at: string | null };
+
+export interface TriageParams {
+  since: string;
+  mode: TriageMode;
+  status?: ClusterStatus;
+  service?: string;
+  sort?: TriageSort;
+  limit: number;
+  offset: number;
+}
+
+export interface TriagePage {
+  total: number;
+  clusters: (ClusterRecord & { handling: IncidentHandling | null })[];
+  detection_counts: Partial<Record<ClusterStatus, number>>;
+  service_counts: Record<string, number>;
+  incident_available: boolean;
 }
 
 export const loginAdmin = loginSession;
@@ -246,8 +287,28 @@ export function listClusters(params: { status?: ClusterStatus | ""; since?: stri
   }, signal);
 }
 
+export function listClusterTriage(params: TriageParams, signal?: AbortSignal) {
+  return queryJson<TriagePage>("/clusters/triage", {
+    since: params.since, mode: params.mode, status: params.status, service: params.service,
+    sort: params.sort?.field, direction: params.sort?.direction,
+    limit: String(params.limit), offset: String(params.offset),
+  }, signal);
+}
+
 export function updateIncident(clusterId: string, change: IncidentAction) {
   return queryJson<IncidentEpisode>(`/clusters/${encodeURIComponent(clusterId)}`, undefined, undefined, change, "PATCH");
+}
+
+export function listIncidentEpisodes(clusterId: string, before: number | null, signal?: AbortSignal) {
+  return queryJson<IncidentEpisodePage>(`/clusters/${encodeURIComponent(clusterId)}/episodes`, {
+    before: before === null ? undefined : String(before),
+  }, signal);
+}
+
+export function getIncidentEvidence(clusterId: string, episodeId: string, signal?: AbortSignal) {
+  return queryJson<EpisodeEvidence>(
+    `/clusters/${encodeURIComponent(clusterId)}/episodes/${encodeURIComponent(episodeId)}/evidence`, undefined, signal,
+  );
 }
 
 export function getCluster(clusterId: string, params?: { logsLimit?: number; logsOffset?: number }, signal?: AbortSignal) {
@@ -297,23 +358,33 @@ export interface AssistantMessage {
 
 export interface AssistantConversation {
   cluster_id: string;
+  episode_id?: string;
   messages: AssistantMessage[];
 }
 
-export function getAssistantConversation(clusterId: string, signal?: AbortSignal) {
-  return queryJson<AssistantConversation>(
-    `/assistant/clusters/${encodeURIComponent(clusterId)}/conversation`,
-    undefined, signal,
-  );
+function validateConversation(body: AssistantConversation, clusterId: string, episodeId?: string): AssistantConversation {
+  if (body?.cluster_id !== clusterId || body.episode_id !== episodeId || !Array.isArray(body.messages)) {
+    throw new ApiError("Phản hồi không khớp với hội thoại đang yêu cầu.", 502);
+  }
+  return body;
 }
 
-export function sendAssistantMessage(
-  clusterId: string, message: string, signal?: AbortSignal,
-): Promise<AssistantConversation> {
-  return queryJson<AssistantConversation>(
-    `/assistant/clusters/${encodeURIComponent(clusterId)}/conversation/messages`,
-    undefined, signal, { message },
+export async function getAssistantConversation(clusterId: string, signal?: AbortSignal, episodeId?: string) {
+  const body = await queryJson<AssistantConversation>(
+    `/assistant/clusters/${encodeURIComponent(clusterId)}/conversation`,
+    { episode_id: episodeId }, signal,
   );
+  return validateConversation(body, clusterId, episodeId);
+}
+
+export async function sendAssistantMessage(
+  clusterId: string, message: string, signal?: AbortSignal, episodeId?: string,
+): Promise<AssistantConversation> {
+  const body = await queryJson<AssistantConversation>(
+    `/assistant/clusters/${encodeURIComponent(clusterId)}/conversation/messages`,
+    { episode_id: episodeId }, signal, { message },
+  );
+  return validateConversation(body, clusterId, episodeId);
 }
 
 // Event tra ve dan trong luc AI con dang tra loi: `delta` la doan chu vua sinh
@@ -359,13 +430,14 @@ async function readConversationStream(
 // Cung endpoint voi sendAssistantMessage, chi khac header Accept (xem
 // api-contract.md muc "AI Assistant"): tra ve chu dan tung doan thay vi doi het
 // luot moi thay gi. Ket qua cuoi cung giong het ban JSON.
-export function streamAssistantMessage(
+export async function streamAssistantMessage(
   clusterId: string, message: string,
-  onEvent: (event: AssistantStreamEvent) => void, signal?: AbortSignal,
+  onEvent: (event: AssistantStreamEvent) => void, signal?: AbortSignal, episodeId?: string,
 ): Promise<AssistantConversation> {
-  return queryJson<AssistantConversation>(
+  const body = await queryJson<AssistantConversation>(
     `/assistant/clusters/${encodeURIComponent(clusterId)}/conversation/messages`,
-    undefined, signal, { message }, "POST",
+    { episode_id: episodeId }, signal, { message }, "POST",
     (response) => readConversationStream(response, onEvent),
   );
+  return validateConversation(body, clusterId, episodeId);
 }

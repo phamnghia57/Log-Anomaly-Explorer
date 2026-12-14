@@ -2,13 +2,17 @@
   "$schema": "http://json-schema.org/draft-07/schema#",
   "$id": "https://github.com/phamnghia57/Log-Anomaly-Explorer/docs/architect/contracts/assistant-conversation-schema.json",
   "title": "AssistantConversation",
-  "description": "Hop dong noi bo cua query-api (Nghia): luu hoi thoai dieu tra voi AI Assistant. 1 conversation / 1 cluster_id (upsert, khong phai lich su nhieu thread). Khong lien quan toi cluster-record.schema.json.",
+  "description": "Hội thoại điều tra theo cụm hoặc theo một đợt trong cụm. Mỗi phạm vi có updated_at và retention riêng.",
   "type": "object",
   "required": ["cluster_id", "created_at", "updated_at", "messages"],
   "properties": {
     "cluster_id": {
       "type": "string",
-      "description": "Trung voi ClusterRecord.cluster_id - cung la document _id trong index assistant-conversations"
+      "description": "ID cụm. Hội thoại cũ dùng chính giá trị này làm _id."
+    },
+    "episode_id": {
+      "type": "string",
+      "description": "ID đợt đã xác minh. Có trường này thì _id là episode:<episode_id>. Thiếu trường này là hội thoại của cả cụm."
     },
     "created_at": { "type": "string", "format": "date-time" },
     "updated_at": { "type": "string", "format": "date-time" },

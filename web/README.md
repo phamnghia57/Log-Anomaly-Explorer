@@ -31,8 +31,9 @@ frontend (không có API route/BFF).
   lần, xem `GET /clusters/{id}` mục `logs_limit`/`logs_offset`/`logs_total`), click 1 dòng mở
   Dialog xem stack trace/metadata, danh sách trace — click 1 trace nhảy sang Search đã lọc sẵn,
   **hoặc bấm icon ↗ cạnh trace để mở thẳng distributed trace đó trên Jaeger** (xem mục
-  "Tracing / Jaeger" bên dưới), và panel **"Điều tra với AI Assistant"** — hỏi đáp về nguyên
-  nhân/cách sửa, AI tự tra cứu dữ liệu thật (xem `query-api/README.md` mục "AI Assistant").
+  "Tracing / Jaeger" bên dưới), và panel **"Điều tra với AI Assistant"** theo đợt đang xem.
+  Đợt đã đóng và mục **Lịch sử hội thoại của cụm** chỉ để đọc. Khi đổi đợt, tin nháp và
+  câu trả lời đang nhận vẫn thuộc đợt ban đầu.
 - **Search log** (`/search`) — lọc theo `service`, `trace_id`, từ khoá, thời gian; đồng bộ 2 chiều
   với URL (mọi bộ lọc và `page`, 100 log/trang) để có thể deep-link/chia sẻ link kết quả.
 

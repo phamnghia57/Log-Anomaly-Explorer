@@ -11,10 +11,14 @@ from __future__ import annotations
 
 import re
 from datetime import datetime, timedelta, timezone
+from typing import TYPE_CHECKING
 
 import httpx
 
 from . import config
+
+if TYPE_CHECKING:
+    from .episode_context import EpisodeContext
 
 # Mac dinh tim trong 24h gan nhat neu AI khong chi dinh - giong default cua
 # GET /search (api-contract.md), tranh quet toan bo lich su khi AI chi can
@@ -102,10 +106,21 @@ _GET_TRACE_SCHEMA = {
 }
 
 
-def tool_schemas() -> list[dict]:
-    if not config.JAEGER_QUERY_URL:
-        return list(TOOL_SCHEMAS)
-    return [*TOOL_SCHEMAS, _GET_TRACE_SCHEMA]
+def _with_description(schema: dict, description: str) -> dict:
+    return {**schema, "function": {**schema["function"], "description": description}}
+
+
+def tool_schemas(*, episode_context: EpisodeContext | None = None) -> list[dict]:
+    if episode_context is None:
+        return [*TOOL_SCHEMAS, _GET_TRACE_SCHEMA] if config.JAEGER_QUERY_URL else list(TOOL_SCHEMAS)
+    descriptions = {
+        "get_cluster_history": "Đọc tối đa 50 điểm score có khoảng log nằm trọn trong đợt đang xem.",
+        "search_related_logs": "Lọc log mẫu của đợt theo service và từ khóa trong message.",
+        "get_trace": "Đọc span nằm trọn trong đợt cho trace ID có trong log mẫu của đợt.",
+    }
+    candidates = [*TOOL_SCHEMAS, _GET_TRACE_SCHEMA] if config.JAEGER_QUERY_URL else TOOL_SCHEMAS
+    return [_with_description(schema, descriptions[name]) for schema in candidates
+            if (name := schema["function"]["name"]) in descriptions]
 
 
 _CLUSTER_SUMMARY_FIELDS = ("cluster_id", "signature", "score", "status", "last_seen")
@@ -139,10 +154,11 @@ class ToolExecutor:
     chat - tra ve {"error": ...} de AI tu doc va quyet dinh buoc tiep theo.
     """
 
-    def __init__(self, *, store, cluster_store, cluster_id: str):
+    def __init__(self, *, store, cluster_store, cluster_id: str, episode_context: EpisodeContext | None = None):
         self.store = store
         self.cluster_store = cluster_store
         self.cluster_id = cluster_id
+        self.episode_context = episode_context
 
     def run(self, name: str, arguments: dict) -> dict:
         handler = getattr(self, f"_tool_{name}", None)
@@ -154,13 +170,23 @@ class ToolExecutor:
             return {"error": f"{type(exc).__name__}: {exc}"}
 
     def _tool_get_cluster_history(self, _arguments: dict) -> dict:
+        if self.episode_context is not None:
+            points = self.episode_context.samples.scores
+            return {"points": points[-50:], "sampled": len(points) > 50 or self.episode_context.samples.truncated}
         if self.cluster_store is None:
             return {"error": "cluster store unavailable"}
         points = self.cluster_store.list_history(self.cluster_id, limit=50)
         return {"points": points}
 
     def _tool_search_related_logs(self, arguments: dict) -> dict:
-        limit = min(int(arguments.get("limit") or 10), 50)
+        limit = max(1, min(int(arguments.get("limit") or 10), 50))
+        if self.episode_context is not None:
+            service = arguments.get("service")
+            query = str(arguments.get("q") or "").casefold()
+            rows = [log for log in self.episode_context.samples.logs
+                    if (not service or log.get("service") == service)
+                    and (not query or query in str(log.get("message") or "").casefold())]
+            return {"sampled": True, "total": len(rows), "results": [_log_summary(log) for log in rows[:limit]]}
         time_from = (datetime.now(timezone.utc) - timedelta(hours=DEFAULT_SEARCH_WINDOW_HOURS)).isoformat()
         results, total = self.store.search_with_total(
             service=arguments.get("service"), query=arguments.get("q"),
@@ -176,6 +202,10 @@ class ToolExecutor:
         trace_id = str(arguments.get("trace_id") or "").strip()
         if not _TRACE_ID_PATTERN.match(trace_id):
             return {"error": "trace_id must be a hex string of at most 32 characters"}
+        if self.episode_context is not None:
+            allowed = {str(log.get("trace_id") or "").lower() for log in self.episode_context.samples.logs}
+            if trace_id.lower() not in allowed:
+                return {"error": "trace_id is outside the episode evidence"}
         response = httpx.get(f"{config.JAEGER_QUERY_URL}/api/traces/{trace_id}",
                              timeout=config.JAEGER_TIMEOUT_SECONDS)
         if response.status_code == 404:
@@ -186,6 +216,17 @@ class ToolExecutor:
             return {"error": "trace not found", "hint": TRACE_NOT_FOUND_HINT}
         processes = traces[0].get("processes") or {}
         spans = sorted(traces[0].get("spans") or [], key=lambda span: span.get("startTime") or 0)
+        if self.episode_context is not None:
+            if str(traces[0].get("traceID") or trace_id).lower() != trace_id.lower():
+                return {"error": "trace response does not match the requested evidence"}
+            epoch = datetime(1970, 1, 1, tzinfo=timezone.utc)
+            microsecond = timedelta(microseconds=1)
+            start = (self.episode_context.start - epoch) // microsecond
+            end = (self.episode_context.end - epoch) // microsecond
+            spans = [span for span in spans if str(span.get("traceID") or trace_id).lower() == trace_id.lower()
+                     and _span_in_window(span, start, end)]
+            if not spans:
+                return {"error": "trace has no spans within the episode window"}
         return {
             "trace_id": traces[0].get("traceID") or trace_id,
             "span_count": len(spans),
@@ -193,6 +234,8 @@ class ToolExecutor:
         }
 
     def _tool_list_active_clusters(self, arguments: dict) -> dict:
+        if self.episode_context is not None:
+            return {"error": "listing other clusters is not available for episode conversations"}
         if self.cluster_store is None:
             return {"error": "cluster store unavailable"}
         limit = min(int(arguments.get("limit") or 10), 20)
@@ -200,3 +243,10 @@ class ToolExecutor:
         return {"clusters": [
             {field: c[field] for field in _CLUSTER_SUMMARY_FIELDS if field in c} for c in clusters
         ]}
+
+
+def _span_in_window(span: dict, start: int, end: int) -> bool:
+    timestamp = span.get("startTime")
+    duration = span.get("duration")
+    return (isinstance(timestamp, int) and isinstance(duration, int)
+            and duration >= 0 and start <= timestamp < end and timestamp + duration <= end)

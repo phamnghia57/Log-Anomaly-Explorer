@@ -33,6 +33,25 @@
       "type": "string",
       "format": "date-time",
       "description": "Log moi nhat trong chu ky, luu noi bo de phat hien tai phat sau Resolve"
+    },
+    "evidence_refs": {
+      "type": "array",
+      "maxItems": 50,
+      "description": "Tham chieu log mau cua cum trong cua so, cung retention voi diem lich su",
+      "items": {
+        "type": "object",
+        "required": ["log_id", "timestamp", "trace_id"],
+        "properties": {
+          "log_id": { "type": "string" },
+          "timestamp": { "type": "string", "format": "date-time" },
+          "trace_id": { "type": ["string", "null"] }
+        },
+        "additionalProperties": false
+      }
+    },
+    "evidence_truncated": {
+      "type": "boolean",
+      "description": "Co log cua cum nam ngoai mau da luu"
     }
   },
   "additionalProperties": false

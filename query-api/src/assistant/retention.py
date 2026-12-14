@@ -1,8 +1,8 @@
 """Retention job cho index hoi thoai AI Assistant.
 
 Khac `logs` (ingestion/src/retention.py drop ca index theo ngay): index
-`assistant-conversations` chi co toi da 1 document cho moi cum da tung duoc
-hoi, khoi luong nho nen xoa theo `updated_at` bang delete_by_query la du.
+`assistant-conversations` stores one document per conversation scope.
+Legacy cluster and episode conversations expire by their own `updated_at`.
 
 So ngay luu lay tu ASSISTANT_RETENTION_DAYS (khong hardcode).
 

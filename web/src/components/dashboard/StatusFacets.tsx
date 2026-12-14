@@ -9,21 +9,20 @@ const FACETS: { value: ClusterStatus | "all"; label: string }[] = [
   { value: "normal", label: "Normal" },
 ];
 
-// Facet tinh client-side tu danh sach cum DA TAI (so cum demo-scale, khong
-// can aggregation endpoint rieng). Facet theo `service` o ServiceFacets.tsx
-// (component rieng, cung pattern) - 2 facet ket hop AND trong DashboardPage.
 export function StatusFacets({
-  clusters, value, onChange,
+  clusters, counts, value, onChange,
 }: {
-  clusters: ClusterRecord[];
+  clusters?: ClusterRecord[];
+  counts?: Partial<Record<ClusterStatus, number>>;
   value: ClusterStatus | "all";
   onChange: (status: ClusterStatus | "all") => void;
 }) {
-  const counts = useMemo(() => {
-    const byStatus: Record<string, number> = { all: clusters.length };
-    for (const c of clusters) byStatus[c.status] = (byStatus[c.status] ?? 0) + 1;
-    return byStatus;
-  }, [clusters]);
+  const byStatus = useMemo(() => {
+    if (counts) return { ...counts, all: Object.values(counts).reduce((total, count) => total + count, 0) };
+    const result: Partial<Record<ClusterStatus | "all", number>> = { all: clusters?.length ?? 0 };
+    for (const c of clusters ?? []) result[c.status] = (result[c.status] ?? 0) + 1;
+    return result;
+  }, [clusters, counts]);
 
   return (
     <nav className="space-y-1" aria-label="Lọc theo trạng thái">
@@ -43,7 +42,7 @@ export function StatusFacets({
           )}
         >
           <span>{f.label}</span>
-          <span className="tabular-nums">{counts[f.value] ?? 0}</span>
+          <span className="tabular-nums">{byStatus[f.value] ?? 0}</span>
         </button>
       ))}
     </nav>

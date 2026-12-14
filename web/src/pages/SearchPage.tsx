@@ -1,5 +1,6 @@
 import { Suspense, lazy } from "react";
 import { useSearchParams } from "react-router-dom";
+import { format } from "date-fns";
 import { useSearchLogs, useSearchAggregations } from "@/lib/queries";
 import { AppShell } from "@/components/layout/AppShell";
 import { SearchForm, type SearchFormValues } from "@/components/SearchForm";
@@ -19,7 +20,7 @@ const SearchAggregationsChart = lazy(() =>
 const PAGE_SIZE = 100;
 // OpenSearch tu choi from + size vuot index.max_result_window (mac dinh 10000).
 const MAX_RESULTS = 10_000;
-const FILTER_KEYS = ["service", "trace_id", "level", "q", "from"] as const;
+const FILTER_KEYS = ["service", "trace_id", "level", "q", "from", "to"] as const;
 const LEVELS = ["DEBUG", "INFO", "WARN", "ERROR", "FATAL"];
 
 function readFilters(url: URLSearchParams): SearchFormValues {
@@ -35,6 +36,12 @@ function uniqueSuggestions(values: readonly (string | null | undefined)[]) {
   return [...new Set(values.map((value) => value?.trim()).filter((value): value is string => Boolean(value)))];
 }
 
+function dateForSearch(value: string | undefined) {
+  if (!value) return undefined;
+  const timestamp = Date.parse(value);
+  return Number.isFinite(timestamp) ? new Date(timestamp) : undefined;
+}
+
 export function SearchPage() {
   const [urlParams, setUrlParams] = useSearchParams();
   // URL la nguon duy nhat cua bo loc va trang: tai lai, chia se link va nut Back deu giu nguyen.
@@ -42,8 +49,14 @@ export function SearchPage() {
   const page = Math.min(Math.max(Math.trunc(Number(urlParams.get("page"))) || 1, 1), MAX_RESULTS / PAGE_SIZE);
 
   // The datetime-local field and saved searches store browser-local time.
-  const from = params.from ? new Date(params.from) : null;
-  const queryParams = from && Number.isFinite(from.getTime()) ? { ...params, from: from.toISOString() } : params;
+  const from = dateForSearch(params.from);
+  const to = dateForSearch(params.to);
+  const queryParams = { ...params, ...(from && { from: from.toISOString() }), ...(to && { to: to.toISOString() }) };
+  const formValues = {
+    ...params,
+    from: from && format(from, "yyyy-MM-dd'T'HH:mm:ss.SSS"),
+    to: to && format(to, "yyyy-MM-dd'T'HH:mm:ss.SSS"),
+  };
   const { data, isLoading, isError, error } = useSearchLogs({
     ...queryParams, limit: String(PAGE_SIZE), offset: String((page - 1) * PAGE_SIZE),
   });
@@ -75,7 +88,7 @@ export function SearchPage() {
       <div className="space-y-6">
         <div className="rounded-xl border bg-card p-4">
           <SavedSearch params={params} onLoad={runSearch} />
-          <SearchForm key={JSON.stringify(params)} defaultValues={params} onSubmit={runSearch} suggestions={suggestions} />
+          <SearchForm key={JSON.stringify(params)} defaultValues={formValues} onSubmit={runSearch} suggestions={suggestions} />
         </div>
 
         {isError && (

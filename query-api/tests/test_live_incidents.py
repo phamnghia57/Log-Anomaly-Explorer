@@ -6,6 +6,8 @@ from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
 from importlib import import_module
 from threading import Barrier
+from time import perf_counter
+from unittest.mock import patch
 
 import pytest
 from fastapi.testclient import TestClient
@@ -57,11 +59,21 @@ def test_incident_lifecycle_with_legacy_history_and_export(stack, monkeypatch, t
     path = f"/clusters/{cluster_id}"
     first = client.get(path, headers=auth).json()["incident"]
     assert first["status"] == "open"
+    triage = "/clusters/triage"
+    assert client.get(triage).status_code == 401
+
+    def listed(mode="needs_attention"):
+        response = client.get(triage, headers=auth, params={"mode": mode})
+        assert response.status_code == 200, response.text
+        return {row["cluster_id"]: row for row in response.json()["clusters"]}
+
+    assert listed()[cluster_id]["handling"]["episode_id"] == first["episode_id"]
     ack = {"episode_id": first["episode_id"], "action": "acknowledge"}
     assert client.patch(path, json=ack).status_code == 401
     assert client.patch("/clusters/missing", headers=auth, json=ack).status_code == 404
     acknowledged = client.patch(path, headers=auth, json=ack)
     assert acknowledged.json()["acknowledged_by"] == "test-admin"
+    assert listed()[cluster_id]["handling"]["status"] == "acknowledged"
     assert client.patch(path, headers=auth, json=ack).json() == acknowledged.json()
 
     def resolution(incident, note, disposition="confirmed_incident"):
@@ -86,6 +98,8 @@ def test_incident_lifecycle_with_legacy_history_and_export(stack, monkeypatch, t
     assert closed["acknowledged_by"] == closed["resolved_by"] == "test-admin"
     assert client.patch(path, headers=auth, json=resolution(first, closed["note"])).json() == closed
     assert client.get(path, headers=auth).json()["incident"] == closed
+    assert cluster_id not in listed()
+    assert listed("resolved")[cluster_id]["handling"]["status"] == "resolved"
 
     def recur(offset):
         timestamp = (base + timedelta(seconds=offset)).isoformat()
@@ -98,6 +112,8 @@ def test_incident_lifecycle_with_legacy_history_and_export(stack, monkeypatch, t
     second = next_detail["incident"]
     assert next_detail["status"] == "normal"
     assert second["status"] == "open" and second["episode_id"] != first["episode_id"]
+    assert listed()[cluster_id]["handling"]["episode_id"] == second["episode_id"]
+    assert cluster_id not in listed("resolved")
     assert client.patch(path, headers=auth, json=ack).status_code == 409
     Clock.current += timedelta(seconds=2)
     assert client.patch(path, headers=auth, json=resolution(second, "Noise", "false_positive")).status_code == 200
@@ -121,6 +137,104 @@ def test_incident_lifecycle_with_legacy_history_and_export(stack, monkeypatch, t
     labels = json.loads(output.read_text(encoding="utf-8"))["incidents"]
     assert [label["incident_id"] for label in labels] == [first["episode_id"], third["episode_id"]]
     assert evaluate([original], output)["true_positive"] == 1
+
+
+def test_triage_pages_and_counts_opensearch_calls(stack):
+    client, state, auth = stack
+    store = state.cluster_store
+    template = store.get_cluster("auth-test-cluster")
+    documents = []
+    for index in range(300):
+        cluster_id = f"triage-{index:03}"
+        cluster = {**template, "cluster_id": cluster_id, "log_ids": [f"log-{n}" for n in range(40)],
+                   "status": "normal" if index % 2 else "alerted"}
+        documents.extend([{"index": {"_id": cluster_id}}, cluster])
+    assert not store.client.bulk(index=store.clusters, body=documents, refresh=True)["errors"]
+
+    durations = []
+    with (patch.object(store.client, "search", wraps=store.client.search) as search,
+          patch.object(store.client, "msearch", wraps=store.client.msearch) as msearch):
+        for offset in (0, 25, 125):
+            start = perf_counter()
+            response = client.get("/clusters/triage", headers=auth, params={"offset": offset})
+            durations.append(round((perf_counter() - start) * 1000, 1))
+            assert response.status_code == 200, response.text
+            body = response.json()
+            assert body["total"] == 151
+            assert len(body["clusters"]) == 25
+            assert body["clusters"][-1]["cluster_id"] == f"triage-{(offset + 23) * 2:03}"
+        assert search.call_count == 24  # 4 cluster reads + 4 episode reads per page request
+        assert msearch.call_count == 12  # one history request per batch, not per cluster
+    print(f"Triage 301 clusters, 25 rows/page: {durations} ms; 8 search + 4 msearch per request")
+
+
+def test_episode_history_reads_only_selected_evidence(stack, monkeypatch):
+    client, state, auth = stack
+    base = datetime.now(timezone.utc).replace(microsecond=0) - timedelta(minutes=10)
+
+    class Clock(datetime):
+        current = base
+
+        @classmethod
+        def now(cls, tz=None):
+            return cls.current.astimezone(tz) if tz else cls.current.replace(tzinfo=None)
+
+    monkeypatch.setattr(incidents, "datetime", Clock)
+    evidence_api = import_module("query-api.src.incident_evidence")
+    monkeypatch.setattr(evidence_api.config, "JAEGER_QUERY_URL", "")
+    clusters = state.cluster_store
+    original = clusters.get_cluster("auth-test-cluster")
+    cluster_id = "episode-evidence"
+    path = f"/clusters/{cluster_id}"
+
+    def seed(label, seconds):
+        timestamp = (base + timedelta(seconds=seconds)).isoformat()
+        trace_id = label * 32
+        log = {"timestamp": timestamp, "trace_id": trace_id, "span_id": label * 16,
+               "level": "ERROR", "message": label, "service": original["service"]}
+        if label != "c":
+            state.store.write_log(label, log)
+        row = {**original, "cluster_id": cluster_id, "first_seen": timestamp, "last_seen": timestamp,
+               "log_ids": [label], "trace_ids": [trace_id]}
+        clusters.write_cycle([row], timestamp, evidence_by_id={
+            label: {"log_id": label, "trace_id": trace_id, "timestamp": timestamp},
+        })
+        return client.get(path, headers=auth).json()["incident"]
+
+    def close(episode, note, label="confirmed_incident"):
+        return client.patch(path, headers=auth, json={
+            "action": "resolve", "episode_id": episode["episode_id"], "note": note, "disposition": label,
+            "window_from": episode["window_from"], "window_to": (base + timedelta(minutes=5)).isoformat(),
+        })
+
+    first = seed("a", -60)
+    ack = {"action": "acknowledge", "episode_id": first["episode_id"]}
+    assert client.patch(path, headers=auth, json=ack).status_code == 200
+    closed = close(first, "first conclusion").json()
+    assert closed["detected_at"] == first["detected_at"]
+    second = seed("b", 30)
+    Clock.current += timedelta(minutes=1)
+    assert close(second, "second conclusion", "false_positive").status_code == 200
+    third = seed("c", 90)
+
+    assert client.get(f"{path}/episodes").status_code == 401
+    page = client.get(f"{path}/episodes", headers=auth, params={"limit": 1}).json()
+    assert page["current"]["episode_id"] == third["episode_id"]
+    assert page["history"][0]["note"] == "second conclusion"
+    earlier = client.get(f"{path}/episodes", headers=auth, params={"before": page["next_before"]}).json()
+    assert earlier["history"][0] == closed
+    assert earlier["next_before"] is None
+    assert closed["acknowledged_by"] == closed["resolved_by"] == "test-admin"
+    assert client.patch(path, headers=auth, json=ack).status_code == 409
+
+    for episode, label in ((first, "a"), (second, "b"), (third, "c")):
+        url = f'{path}/episodes/{episode["episode_id"]}/evidence'
+        body = client.get(url, headers=auth).json()
+        assert [log["log_id"] for log in body["logs"]] == ([] if label == "c" else [label])
+        assert body["missing_logs"] == int(label == "c")
+        assert body["traces"] == [{"trace_id": label * 32, "status": "unconfigured"}]
+        foreign = f'/clusters/auth-test-cluster/episodes/{episode["episode_id"]}/evidence'
+        assert client.get(foreign, headers=auth).status_code == 404
 
 
 def test_shared_login_limit_and_heartbeat_with_opensearch(stack, monkeypatch):
@@ -151,3 +265,48 @@ def test_shared_login_limit_and_heartbeat_with_opensearch(stack, monkeypatch):
     stale = client.get(path)
     assert stale.status_code == 503
     assert stale.json()["reason"] == "stale"
+
+
+def test_assistant_scopes_upgrade_strict_mapping_and_expire_independently(stack, monkeypatch):
+    _, state, _ = stack
+    storage = import_module("query-api.src.assistant.storage")
+    index = f"{state.cluster_store.clusters}-assistant"
+    monkeypatch.setattr(storage.config, "CONVERSATIONS_INDEX", index)
+    repo = storage.ConversationRepository(state.store)
+    cluster_id = "auth-test-cluster"
+    date = "2026-01-01T00:00:00Z"
+    fields = {k: v for k, v in storage.CONVERSATION_MAPPING["properties"].items() if k != "episode_id"}
+    legacy = {"cluster_id": cluster_id, "created_at": date, "updated_at": date, "messages": [{"content": "legacy"}]}
+    try:
+        repo.client.indices.create(index=index, body={
+            "settings": {"number_of_shards": 1, "number_of_replicas": 0},
+            "mappings": {"dynamic": "strict", "properties": fields},
+        })
+        repo.client.index(index=index, id=cluster_id, body=legacy, refresh=True)
+        repo.ensure_ready()
+        assert repo.get(cluster_id) == legacy
+
+        first, second = f"{cluster_id}:1", f"{cluster_id}:2"
+        barrier = Barrier(2)
+
+        def complete(content):
+            barrier.wait()
+            return repo.append_turn(cluster_id, [{"content": content}], episode_id=first)
+
+        with ThreadPoolExecutor(max_workers=2) as executor:
+            saved = list(executor.map(complete, ["first A", "first B"]))
+        assert {len(result["messages"]) for result in saved} == {1, 2}
+        assert {m["content"] for m in repo.get(cluster_id, episode_id=first)["messages"]} == {"first A", "first B"}
+        assert repo.get(cluster_id, episode_id=second) is None
+        repo.append_turn(cluster_id, [{"content": "second"}], episode_id=second)
+        repo.client.indices.refresh(index=index)
+        assert repo.delete_older_than("2026-02-01T00:00:00Z") == 1
+        assert repo.get(cluster_id) is None
+        assert repo.get(cluster_id, episode_id=second)["messages"] == [{"content": "second"}]
+        first_doc = repo.get(cluster_id, episode_id=first)
+        repo.client.index(index=index, id=f"episode:{first}", body={**first_doc, "updated_at": date}, refresh=True)
+        assert repo.delete_older_than("2026-02-01T00:00:00Z") == 1
+        assert repo.get(cluster_id, episode_id=first) is None
+        assert repo.get(cluster_id, episode_id=second) is not None
+    finally:
+        repo.client.indices.delete(index=index, ignore=[404])

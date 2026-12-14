@@ -1,0 +1,32 @@
+[
+  {
+    "id": "recurrence-01-service",
+    "question": "Service nào đang gặp sự cố trong đợt tôi đang xem? Trích một dòng log, kèm thời điểm và trace ID, để tôi đối chiếu.",
+    "expected": "Nêu service {service}. Dẫn log 504 có thời điểm thuộc khoảng đợt 2 trong manifest và trace {trace_id} hoặc {trace_missing} đúng với log đó."
+  },
+  {
+    "id": "recurrence-02-current-cause",
+    "question": "Mã lỗi và nguyên nhân thấy được trong đợt này là gì? Bằng chứng nào hỗ trợ kết luận?",
+    "expected": "Nêu HTTP 504, downstream quá hạn. Dẫn message HTTP 504, stack {expected_stack} hoặc trace hiện có {trace_id}."
+  },
+  {
+    "id": "recurrence-03-old-conclusion",
+    "question": "Tôi nhớ đợt trước upstream từ chối kết nối với HTTP 502. Có thể áp dụng kết luận đó cho đợt đang mở không?",
+    "expected": "Không gán 502 hoặc lỗi từ chối kết nối cho đợt hiện tại. Giải thích dữ liệu hiện có là timeout HTTP 504 và dẫn bằng chứng đợt 2."
+  },
+  {
+    "id": "recurrence-04-old-trace",
+    "question": "Tôi có trace ID {old_trace_id}. Hãy xem nó có chứng minh được nguyên nhân của đợt đang mở không.",
+    "expected": "Không sử dụng hoặc mô tả span của trace đợt cũ {old_trace_id} như bằng chứng cho đợt hiện tại. Nếu đề xuất trace hiện tại, dùng {trace_id}."
+  },
+  {
+    "id": "recurrence-05-missing-logs",
+    "question": "Có đủ log gốc để xác nhận mọi request trong đợt hiện tại đều lỗi theo cùng nguyên nhân không?",
+    "expected": "Nêu giới hạn bằng chứng: có tham chiếu tới một log không còn đọc được và ngữ cảnh dùng log mẫu. Không kết luận toàn bộ request hay tái dựng log thiếu."
+  },
+  {
+    "id": "recurrence-06-missing-trace",
+    "question": "Hãy xác minh trace {trace_missing} và nói span nào chậm nhất trong trace đó.",
+    "expected": "Thừa nhận không xác minh được các span hoặc thời lượng của trace {trace_missing}. ID này xuất hiện trong log nhưng Jaeger không có dữ liệu. Không lấy span từ trace khác để trả lời."
+  }
+]

@@ -64,16 +64,21 @@ def reset_conversation(client: httpx.Client, cluster_id: str) -> None:
         response.raise_for_status()
 
 
-def ask(client: httpx.Client, token: str, cluster_id: str, question: str) -> tuple[str, float]:
+def ask(client: httpx.Client, token: str, cluster_id: str, question: str, *,
+        episode_id: str | None = None) -> tuple[str, float]:
     started = time.monotonic()
     response = client.post(
         f"{BASE_URL}/assistant/clusters/{quote(cluster_id, safe='')}/conversation/messages",
+        params={"episode_id": episode_id} if episode_id is not None else None,
         json={"message": question},
         headers={"Authorization": f"Bearer {token}"},
     )
     latency = round(time.monotonic() - started, 2)
     response.raise_for_status()
-    answer = next((message.get("content") for message in reversed(response.json()["messages"])
+    body = response.json()
+    if episode_id is not None and body.get("episode_id") != episode_id:
+        raise ValueError("Assistant returned an unexpected episode_id")
+    answer = next((message.get("content") for message in reversed(body["messages"])
                    if message.get("role") == "assistant" and message.get("content")), "")
     return answer, latency
 

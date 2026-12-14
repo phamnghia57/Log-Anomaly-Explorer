@@ -273,6 +273,27 @@ describe("query-api client", () => {
     expect(error).toBeInstanceOf(ApiError);
     expect(error).toMatchObject({ status: 503 });
   });
+
+  it("scopes GET, JSON and SSE to the exact episode", async () => {
+    const expected = { cluster_id: "c1", episode_id: "c1:7", messages: [] };
+    fetchMock.mockResolvedValueOnce(new Response(JSON.stringify(expected)));
+    fetchMock.mockResolvedValueOnce(new Response(JSON.stringify(expected)));
+    fetchMock.mockResolvedValueOnce(new Response(`data: ${JSON.stringify({ conversation: expected })}\n\n`));
+    await expect(getAssistantConversation("c1", undefined, "c1:7")).resolves.toEqual(expected);
+    await expect(sendAssistantMessage("c1", "hỏi", undefined, "c1:7")).resolves.toEqual(expected);
+    await expect(streamAssistantMessage("c1", "hỏi", () => {}, undefined, "c1:7")).resolves.toEqual(expected);
+    expect(fetchMock.mock.calls.map(([url]) => new URL(url).searchParams.get("episode_id")))
+      .toEqual(["c1:7", "c1:7", "c1:7"]);
+  });
+
+  it("rejects legacy or foreign data returned for a scoped request", async () => {
+    fetchMock.mockResolvedValueOnce(new Response(JSON.stringify({ cluster_id: "c1", messages: [] })));
+    await expect(getAssistantConversation("c1", undefined, "c1:7")).rejects.toMatchObject({ status: 502 });
+    const conversation = { cluster_id: "c2", episode_id: "c1:7", messages: [] };
+    fetchMock.mockResolvedValueOnce(new Response(`data: ${JSON.stringify({ conversation })}\n\n`));
+    await expect(streamAssistantMessage("c1", "hỏi", () => {}, undefined, "c1:7"))
+      .rejects.toMatchObject({ status: 502 });
+  });
 });
 
 describe("admin login and authenticated API requests", () => {
@@ -378,7 +399,8 @@ describe("admin login and authenticated API requests", () => {
   ])("sends Bearer auth only to the configured protected endpoint %s", async (path, request) => {
     const current = session();
     saveSession(current);
-    fetchMock.mockResolvedValueOnce(new Response("{}"));
+    const response = path.startsWith("/assistant/") ? { cluster_id: "c1", messages: [] } : {};
+    fetchMock.mockResolvedValueOnce(new Response(JSON.stringify(response)));
 
     await request();
 
