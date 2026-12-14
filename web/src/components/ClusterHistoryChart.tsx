@@ -24,6 +24,24 @@ export function ClusterHistoryChart({ points, compact = false, fillHeight = fals
   const chartRef = useRef<ReactEChartsCore>(null);
   const containerRef = useRef<HTMLDivElement>(null);
   const hasPoints = points.length > 0;
+
+  useEffect(() => {
+    if (!fillHeight || !hasPoints) return;
+    // The wrapper skips its first debounced resize. A sheet can already have
+    // changed height by then, so observe the actual chart host from mount.
+    const host = chartRef.current?.getEchartsInstance()?.getDom();
+    if (!host) return;
+    const observer = new ResizeObserver(() => {
+      const chart = chartRef.current?.getEchartsInstance();
+      if (!chart || chart.isDisposed() || !host.clientWidth || !host.clientHeight) return;
+      if (chart.getWidth() !== host.clientWidth || chart.getHeight() !== host.clientHeight) {
+        chart.resize({ width: "auto", height: "auto" });
+      }
+    });
+    observer.observe(host);
+    return () => observer.disconnect();
+  }, [fillHeight, hasPoints]);
+
   useEffect(() => {
     const container = containerRef.current;
     if (compact || !hasPoints || !container) return;
@@ -95,7 +113,7 @@ export function ClusterHistoryChart({ points, compact = false, fillHeight = fals
   if (!hasPoints) return null;
   // Size containment keeps the previous canvas height from blocking a smaller viewport.
   return <div ref={containerRef} className={fillHeight ? "flex min-w-0 flex-1 flex-col" : "min-w-0"} role="img" aria-label="Anomaly score history">
-    <ReactEChartsCore ref={chartRef} echarts={echarts} option={option}
+    <ReactEChartsCore ref={chartRef} echarts={echarts} option={option} autoResize={!fillHeight}
       style={fillHeight ? { flex: 1, minHeight: 180, height: "auto", contain: "size" } : { height: compact ? 40 : 360, width: "100%" }} />
     {!compact && <p className="mt-1 flex items-center gap-2 text-[10px] text-muted-foreground"><span className="inline-block h-0.5 w-4" style={{ backgroundColor: chartTheme.colors.line }} />Anomaly score<span className="ml-auto text-right">Kéo thanh để phóng to thời gian · Lăn trên thanh để dịch</span></p>}
   </div>;

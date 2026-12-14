@@ -113,6 +113,10 @@ test("fits the cluster preview and its action after resizing the viewport", asyn
 
   for (const size of [{ width: 1280, height: 600 }, { width: 390, height: 740 }]) {
     await page.setViewportSize(size);
+    await expect.poll(() => canvas.evaluate(el => {
+      const host = el.closest(".echarts-for-react")!;
+      return [el.clientWidth - host.clientWidth, el.clientHeight - host.clientHeight];
+    })).toEqual([0, 0]);
     await expect.poll(() => detail.evaluate((el) => el.scrollHeight - el.clientHeight)).toBe(0);
     await expect(action).toBeInViewport({ ratio: 1 });
     await expect.poll(() => canvas.evaluate((el) => el.getBoundingClientRect().bottom))
