@@ -1,4 +1,4 @@
-import { expect, test } from "@playwright/test";
+import { expect, test } from "./mock-session-test";
 
 test("opens Search log with recent results and applies and clears a trace deep link", async ({ page }) => {
   const now = new Date().toISOString();

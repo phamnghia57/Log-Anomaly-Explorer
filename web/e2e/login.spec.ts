@@ -1,4 +1,4 @@
-import { expect, test } from "@playwright/test";
+import { expect, test } from "./mock-session-test";
 
 const STORAGE_KEY = "log-anomaly-explorer.auth";
 test.beforeEach(async ({ page }) => {
