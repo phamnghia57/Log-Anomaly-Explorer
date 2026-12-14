@@ -1,6 +1,7 @@
 import { Suspense, lazy, useState } from "react";
-import { Link, useNavigate, useParams } from "react-router-dom";
+import { Link, useLocation, useNavigate, useParams } from "react-router-dom";
 import { useCluster, useClusterHistory } from "@/lib/queries";
+import { ownership } from "@/lib/incident-ownership";
 import { formatDateTime } from "@/lib/format";
 import { getJaegerTraceUrl, type IncidentEpisode } from "@/lib/api";
 import { AppShell } from "@/components/layout/AppShell";
@@ -24,11 +25,6 @@ const TRACE_PREVIEW_COUNT = 40;
 const LOGS_PAGE_SIZE = 100;
 // Tran `logs_limit` cua API - xin qua muc nay API tra 422, nen phai chan o day.
 const LOGS_MAX = 1000;
-const INCIDENT_STATUS_LABELS: Record<IncidentEpisode["status"], string> = {
-  open: "Chưa tiếp nhận",
-  acknowledged: "Đã tiếp nhận",
-  resolved: "Đã đóng",
-};
 
 // Tach rieng chunk ECharts, cung ly do voi AnomalyScoreChart o DashboardPage.
 const ClusterScoreHistoryChart = lazy(() =>
@@ -46,6 +42,8 @@ const AssistantPanel = lazy(() =>
 export function ClusterDetailPage() {
   const { id } = useParams<{ id: string }>();
   const navigate = useNavigate();
+  const { state } = useLocation();
+  const dashboardSearch = typeof state?.dashboardSearch === "string" ? state.dashboardSearch : "";
   const [showAllTraces, setShowAllTraces] = useState(false);
   const [selection, setSelection] = useState<{ clusterId: string; episode: IncidentEpisode }>();
   const archived = selection?.clusterId === id ? selection?.episode : undefined;
@@ -64,7 +62,7 @@ export function ClusterDetailPage() {
     <AppShell title="Incident View" pageScroll>
       <div className="space-y-6">
         <Button variant="ghost" size="sm" asChild className="-ml-2 gap-1.5">
-          <Link to="/">
+          <Link to={{ pathname: "/", search: dashboardSearch }}>
             <ArrowLeft className="h-4 w-4" />
             Về danh sách cụm
           </Link>
@@ -113,8 +111,9 @@ export function ClusterDetailPage() {
                   <div className="flex items-center gap-2">
                     <dt className="text-muted-foreground">Xử lý</dt>
                     <dd>
-                      <Badge variant="secondary" role="status" aria-label="Trạng thái xử lý">
-                        {cluster.incident ? INCIDENT_STATUS_LABELS[cluster.incident.status] : "Chưa khả dụng"}
+                      <Badge variant="secondary" role="status" aria-label="Trạng thái xử lý"
+                        className={cluster.incident ? ownership(cluster.incident).badge : undefined}>
+                        {cluster.incident ? ownership(cluster.incident).label : "Chưa khả dụng"}
                       </Badge>
                     </dd>
                   </div>

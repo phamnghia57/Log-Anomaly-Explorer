@@ -1,50 +1,8 @@
 import { expect, test, type Page } from "@playwright/test";
-import type { ClusterHistoryPoint, ClusterRecord, IncidentAction, IncidentEpisode, IncidentHandling } from "../src/lib/api";
+import type { ClusterHistoryPoint, ClusterRecord, IncidentAction, IncidentEpisode } from "../src/lib/api";
+import { triagePath, triageResponse } from "./triage-fixture";
 
 const STORAGE_KEY = "lae-dashboard-cluster-view";
-
-const triagePath = /\/api\/clusters\/triage(?:\?.*)?$/;
-
-function triageResponse(clusters: ClusterRecord[], params: URLSearchParams,
-  incidents = new Map<string, IncidentEpisode>(), incidentAvailable = true) {
-  const mode = params.get("mode");
-  const rows = clusters
-    .filter((cluster) => cluster.last_seen >= (params.get("since") ?? ""))
-    .map((cluster) => {
-      const episode = incidents.get(cluster.cluster_id);
-      const handling: IncidentHandling | null = !incidentAvailable ? null : episode
-        ? { episode_id: episode.episode_id, status: episode.status, resolved_at: episode.resolved_at ?? null }
-        : cluster.status === "normal" ? null : { episode_id: cluster.cluster_id + ":1", status: "open", resolved_at: null };
-      return { ...cluster, handling };
-    })
-    .filter(({ handling }) => mode === "all" || (mode === "resolved"
-      ? handling?.status === "resolved" : handling && handling.status !== "resolved"));
-  const detectionCounts: Record<string, number> = {};
-  const serviceCounts: Record<string, number> = {};
-  const matching = rows.filter((row) => {
-    const service = row.service || "unknown";
-    const statusMatches = !params.has("status") || row.status === params.get("status");
-    const serviceMatches = !params.has("service") || service === params.get("service");
-    if (statusMatches) serviceCounts[service] = (serviceCounts[service] ?? 0) + 1;
-    if (serviceMatches) detectionCounts[row.status] = (detectionCounts[row.status] ?? 0) + 1;
-    return statusMatches && serviceMatches;
-  });
-  const field = params.get("sort") ?? (mode === "all" ? "score" : mode === "resolved" ? "resolved_at" : "last_seen");
-  const value = (row: typeof rows[number]) => field === "score" ? row.score
-    : field === "logs" ? row.logs_total ?? row.log_ids?.length ?? 0
-    : Date.parse(field === "resolved_at" ? row.handling?.resolved_at ?? "" : row.last_seen);
-  matching.sort((a, b) => {
-    const priority = mode === "needs_attention"
-      ? Number(a.handling?.status !== "open") - Number(b.handling?.status !== "open") : 0;
-    return priority || (params.get("direction") === "asc" ? 1 : -1) * (value(a) - value(b))
-      || a.cluster_id.localeCompare(b.cluster_id);
-  });
-  const offset = Number(params.get("offset") ?? 0);
-  return {
-    total: matching.length, clusters: matching.slice(offset, offset + Number(params.get("limit") ?? 25)),
-    detection_counts: detectionCounts, service_counts: serviceCounts, incident_available: incidentAvailable,
-  };
-}
 
 async function mockDashboard(page: Page, count = 14) {
   const now = Date.now();
@@ -892,6 +850,7 @@ test("moves the current episode through triage and returns it when a new episode
       return route.fulfill({ json: { ...target, incident: incidents.get("c1"), logs: [], logs_total: 0 } });
     }
     const action = route.request().postDataJSON() as IncidentAction;
+    if (action.action !== "acknowledge" && action.action !== "resolve") throw Error("Unexpected action");
     const incident: IncidentEpisode = action.action === "acknowledge"
       ? { ...original, status: "acknowledged" }
       : { ...original, status: "resolved", resolved_at: target.last_seen, disposition: action.disposition, note: action.note };
@@ -912,7 +871,7 @@ test("moves the current episode through triage and returns it when a new episode
   await row.getByRole("button").click();
   await page.getByRole("link", { name: "Xem chi tiết đầy đủ" }).click();
   await page.getByRole("button", { name: "Tiếp nhận", exact: true }).click();
-  await expect(page.getByRole("status", { name: "Trạng thái xử lý" })).toHaveText("Đã tiếp nhận");
+  await expect(page.getByRole("status", { name: "Trạng thái xử lý" })).toHaveText("Đang xử lý");
   await page.getByRole("button", { name: "Đóng sự cố", exact: true }).click();
   const close = page.getByRole("dialog", { name: "Đóng sự cố" });
   await close.getByLabel("Kết luận").selectOption("confirmed_incident");
@@ -1026,4 +985,21 @@ test("renders service-by-pattern cells from the highest-scoring clusters and rep
   await page.reload();
   await expect(page.getByRole("status").filter({ hasText: "Không đủ dữ liệu để dựng Heatmap" })).toBeVisible();
   await expect(heatmap).toHaveCount(0);
+});
+
+test("moves between 100-cluster batches and reuses the last batch in Table", async ({ page }) => {
+  const { requests } = await mockDashboard(page, 104);
+  await page.goto("/?view=card");
+  await turnOffAutoRefresh(page);
+  const panel = page.getByRole("tabpanel");
+  await expect(panel.getByRole("button", { name: /^Mở cụm/ })).toHaveCount(100);
+  await page.getByRole("button", { name: "Nhóm sau" }).click();
+  await expect(panel.getByRole("button", { name: /^Mở cụm/ })).toHaveCount(4);
+  const reads = requests.triage;
+  await page.getByRole("tab", { name: "Table" }).click();
+  await expect(panel.getByRole("row")).toHaveCount(5);
+  await expect(page.getByText("Trang 5 / 5")).toBeVisible();
+  expect(requests.triage).toBe(reads);
+  await page.getByRole("button", { name: "Trang trước" }).click();
+  await expect(panel.getByRole("row")).toHaveCount(26);
 });

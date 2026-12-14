@@ -54,7 +54,17 @@ export interface StructuredLog {
 export type ClusterStatus = "normal" | "anomalous" | "alerted";
 export type IncidentDisposition = "confirmed_incident" | "false_positive";
 
+export interface AssignmentEvent {
+  action: "assign" | "reassign" | "unassign" | "acknowledge";
+  actor: string;
+  from_user: string | null;
+  to_user: string | null;
+  at: string;
+  reason: string | null;
+}
+
 export interface IncidentEpisode {
+  assignment_history?: AssignmentEvent[];
   episode_id: string;
   episode?: number;
   status: "open" | "acknowledged" | "resolved";
@@ -65,8 +75,8 @@ export interface IncidentEpisode {
   assigned_to?: string | null;
   assigned_by?: string | null;
   assigned_at?: string | null;
-  acknowledged_at?: string;
-  acknowledged_by?: string;
+  acknowledged_at?: string | null;
+  acknowledged_by?: string | null;
   resolved_at?: string;
   resolved_by?: string;
   disposition?: IncidentDisposition;
@@ -89,10 +99,14 @@ export interface EpisodeEvidence {
   truncated: boolean;
 }
 
-export type IncidentAction =
-  | { episode_id: string; action: "acknowledge" }
-  | { episode_id: string; action: "resolve"; disposition: IncidentDisposition; note: string;
-      window_from: string; window_to: string };
+export type IncidentAction = { episode_id: string } & (
+  | { action: "assign"; assigned_to: string; expected_revision: number }
+  | { action: "reassign"; assigned_to: string; reason: string; expected_revision: number }
+  | { action: "unassign"; reason: string; expected_revision: number }
+  | { action: "acknowledge"; expected_revision?: number }
+  | { action: "resolve"; expected_revision?: number; disposition: IncidentDisposition; note: string;
+      window_from: string; window_to: string }
+);
 
 // ClusterRecord - docs/architect/contracts/cluster-record.schema.json
 // (+ "logs" duoc query-api dien them o GET /clusters/{id}, xem api-contract.md)

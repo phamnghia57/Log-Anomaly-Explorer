@@ -25,6 +25,7 @@ async function mockIncidentStatus(page: Page, incident: IncidentEpisode | null) 
     if (pathname === `/api/clusters/${clusterId}`) {
       if (route.request().method() === "PATCH") {
         const action = route.request().postDataJSON() as IncidentAction;
+        if (action.action !== "acknowledge" && action.action !== "resolve") throw Error("Unexpected action");
         actions.push(action);
         if (actions.length === 1) {
           return route.fulfill({ status: 503, json: { detail: "Incident unavailable" } });
@@ -59,13 +60,13 @@ test("shows independent detection and handling statuses through an incident life
   const close = controls.getByRole("button", { name: "Đóng sự cố", exact: true });
 
   await expect(detection).toBeVisible();
-  await expect(status).toHaveText("Chưa tiếp nhận");
+  await expect(status).toHaveText("Chưa phân công");
   await acknowledge.click();
   await expect(controls.getByRole("alert")).toHaveText("Không lưu được trạng thái. Vui lòng thử lại.");
-  await expect(status).toHaveText("Chưa tiếp nhận");
+  await expect(status).toHaveText("Chưa phân công");
 
   await acknowledge.click();
-  await expect(status).toHaveText("Đã tiếp nhận");
+  await expect(status).toHaveText("Đang xử lý");
   await expect(controls.getByText(/demo-operator tiếp nhận lúc/)).toBeVisible();
   await expect(acknowledge).toBeHidden();
   await close.click();

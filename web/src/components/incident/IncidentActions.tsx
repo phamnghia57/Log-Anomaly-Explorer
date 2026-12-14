@@ -6,6 +6,7 @@ import { Label } from "@/components/ui/label";
 import type { IncidentDisposition, IncidentEpisode } from "@/lib/api";
 import { ApiError } from "@/lib/api-base";
 import { useUpdateIncident } from "@/lib/queries";
+import { AssignmentActions } from "./AssignmentActions";
 import { IncidentTimeline } from "./IncidentTimeline";
 
 function localDateInput(timestamp: string) {
@@ -28,13 +29,14 @@ function resolveBound(bound: ReturnType<typeof incidentBound>) {
 export function IncidentActions({ clusterId, incident }: { clusterId: string; incident: IncidentEpisode | null }) {
   const mutation = useUpdateIncident(clusterId);
   const [draft, setDraft] = useState<{
-    episodeId: string; from: ReturnType<typeof incidentBound>; to: ReturnType<typeof incidentBound>;
+    episodeId: string; revision?: number; from: ReturnType<typeof incidentBound>; to: ReturnType<typeof incidentBound>;
     note: string; disposition: IncidentDisposition | "";
   } | null>(null);
   const [invalidWindow, setInvalidWindow] = useState(false);
 
   if (!incident) return null;
-  const staleDraft = draft !== null && (draft.episodeId !== incident.episode_id || incident.status === "resolved");
+  const staleDraft = draft !== null && (draft.episodeId !== incident.episode_id
+    || draft.revision !== incident.revision || incident.status === "resolved");
   const error = mutation.error instanceof ApiError && mutation.error.status === 409
     ? "Trạng thái sự cố đã thay đổi. Hãy kiểm tra lại đợt xử lý."
     : mutation.error ? "Không lưu được trạng thái. Vui lòng thử lại." : null;
@@ -50,7 +52,7 @@ export function IncidentActions({ clusterId, incident }: { clusterId: string; in
     }
     setInvalidWindow(false);
     mutation.mutate({
-      action: "resolve", episode_id: draft.episodeId, disposition: draft.disposition,
+      action: "resolve", episode_id: draft.episodeId, expected_revision: draft.revision, disposition: draft.disposition,
       note: draft.note.trim(), window_from: from, window_to: to,
     }, { onSuccess: () => setDraft(null) });
   }
@@ -59,17 +61,12 @@ export function IncidentActions({ clusterId, incident }: { clusterId: string; in
     <section className="mt-5 space-y-2 border-t pt-4" aria-label="Xử lý sự cố">
       {incident.status !== "resolved" && (
         <div className="flex flex-wrap items-center gap-2">
-          {incident.status === "open" && (
-            <Button size="sm" variant="outline" disabled={mutation.isPending}
-              onClick={() => mutation.mutate({ action: "acknowledge", episode_id: incident.episode_id })}>
-              Tiếp nhận
-            </Button>
-          )}
+          <AssignmentActions clusterId={clusterId} incident={incident} />
           <Button size="sm" disabled={mutation.isPending} onClick={() => {
             mutation.reset();
             setInvalidWindow(false);
             setDraft({
-              episodeId: incident.episode_id, from: incidentBound(incident.window_from),
+              episodeId: incident.episode_id, revision: incident.revision, from: incidentBound(incident.window_from),
               to: incidentBound(incident.window_to), note: "", disposition: "",
             });
           }}>

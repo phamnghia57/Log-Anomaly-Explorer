@@ -35,7 +35,7 @@ export function HandlingLegend({ radar = false }: { radar?: boolean }) {
         const style = handlingStyles[key];
         return (
           <li key={key} className="inline-flex items-center gap-1">
-            {radar ? <span className={`size-2.5 rounded-full border-2 ${style.color}`} /> : <Icon className={`size-3.5 ${style.color}`} />}
+            {radar ? <span className={`size-2.5 rounded-full border-2 border-current ${style.color}`} /> : <Icon className={`size-3.5 ${style.color}`} />}
             {style.label}
           </li>
         );

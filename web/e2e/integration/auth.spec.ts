@@ -109,7 +109,7 @@ test("Incident View acknowledges, closes and opens a new episode after a recurre
   test.skip(!process.env.AUTH_E2E_OPENSEARCH_URL, "Requires the disposable OpenSearch test cluster");
   await login(page, "/clusters/auth-test-cluster");
   await page.getByRole("button", { name: "Tiếp nhận", exact: true }).click();
-  await expect(page.getByText("Đã tiếp nhận", { exact: true })).toBeVisible();
+  await expect(page.getByText("Đang xử lý", { exact: true })).toBeVisible();
   await page.getByRole("button", { name: "Đóng sự cố", exact: true }).click();
   const dialog = page.getByRole("dialog");
   await dialog.getByLabel("Kết luận").selectOption("confirmed_incident");
@@ -133,6 +133,6 @@ test("Incident View acknowledges, closes and opens a new episode after a recurre
   } });
   expect(inserted.ok()).toBe(true);
   await page.reload();
-  await expect(page.getByText("Chưa tiếp nhận", { exact: true })).toBeVisible();
+  await expect(page.getByText("Chưa phân công", { exact: true })).toBeVisible();
   await expect(page.getByRole("button", { name: "Tiếp nhận", exact: true })).toBeVisible();
 });

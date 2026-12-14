@@ -16,7 +16,7 @@ export function TriageFilters({ triage }: { triage: ReturnType<typeof useCluster
       <div role="group" aria-label="Trạng thái xử lý" className="flex flex-wrap gap-1">
         {(Object.keys(modes) as TriageMode[]).map((value) => (
           <Button key={value} type="button" size="sm" variant={mode === value ? "secondary" : "ghost"}
-            aria-pressed={mode === value} aria-label={modes[value]} onClick={() => selectFilters(value)}>
+            aria-pressed={mode === value} aria-label={modes[value]} onClick={() => { if (mode !== value) selectFilters(value); }}>
             {modes[value]}
             {data?.mode_counts?.[value] != null && <span className="text-xs tabular-nums text-muted-foreground">{data.mode_counts[value]}</span>}
           </Button>
