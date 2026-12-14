@@ -2,7 +2,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter, useLocation } from "react-router-dom";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { AdminMenu } from "@/components/auth/AdminMenu";
 import { AUTH_STORAGE_KEY, clearSession, getSession, restoreSession, saveSession, SESSION_EXPIRED_MESSAGE } from "@/lib/auth";
@@ -25,6 +25,10 @@ function LocationProbe() {
 }
 
 describe("frontend authentication integration", () => {
+  beforeAll(async () => {
+    await Promise.all([import("@/pages/DashboardPage"), import("@/pages/SearchPage"),
+      import("@/pages/ClusterDetailPage"), import("@/pages/SystemStatusPage"), import("@/pages/LoginPage")]);
+  });
   const fetchMock = vi.fn();
   let queryClient: QueryClient;
 

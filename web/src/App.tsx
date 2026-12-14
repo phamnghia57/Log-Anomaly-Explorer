@@ -1,16 +1,18 @@
 import { Route, Routes } from "react-router-dom";
+import { lazy, Suspense } from "react";
 import { DashboardPage } from "@/pages/DashboardPage";
-import { SearchPage } from "@/pages/SearchPage";
 import { SystemStatusPage } from "@/pages/SystemStatusPage";
 import { ClusterDetailPage } from "@/pages/ClusterDetailPage";
-import { LoginPage } from "@/pages/LoginPage";
 import { AnonymousOnly, AuthAvailability, RequireAuth } from "@/components/auth/AuthRoutes";
 import { AuthSessionManager } from "@/components/auth/AuthSessionManager";
+
+const SearchPage = lazy(() => import("@/pages/SearchPage").then((m) => ({ default: m.SearchPage })));
+const LoginPage = lazy(() => import("@/pages/LoginPage").then((m) => ({ default: m.LoginPage })));
 
 export default function App() {
   return (
     <AuthSessionManager>
-      <Routes>
+      <Suspense fallback={<p role="status">Đang tải trang…</p>}><Routes>
         <Route path="/system-status" element={<SystemStatusPage />} />
         <Route element={<AuthAvailability />}>
           <Route path="/login" element={<AnonymousOnly><LoginPage /></AnonymousOnly>} />
@@ -20,7 +22,7 @@ export default function App() {
             <Route path="/clusters/:id" element={<ClusterDetailPage />} />
           </Route>
         </Route>
-      </Routes>
+      </Routes></Suspense>
     </AuthSessionManager>
   );
 }
