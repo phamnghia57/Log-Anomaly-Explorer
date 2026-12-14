@@ -1,5 +1,4 @@
-import { keepPreviousData, useInfiniteQuery, useMutation, useQuery, useQueryClient, type InfiniteData } from "@tanstack/react-query";
-import { useRef } from "react";
+import { keepPreviousData, skipToken, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   type SearchParams,
   type ClusterRecord,
@@ -70,32 +69,16 @@ export function useClusteringHeartbeat(refetchIntervalMs: number | false) {
   });
 }
 
-export function useCluster(clusterId: string | undefined, pageSize: number, maxLogs: number, refetchIntervalMs: number | false = false) {
-  const snapshot = useRef<{ clusterId: string | undefined; ids: string } | undefined>(undefined);
-  const queryClient = useQueryClient();
-  return useInfiniteQuery({
-    queryKey: ["cluster", clusterId, pageSize],
-    initialPageParam: 0,
-    queryFn: async ({ signal, pageParam }) => {
-      const page = await getCluster(clusterId as string, { logsLimit: pageSize, logsOffset: pageParam }, signal);
-      const ids = JSON.stringify(page.log_ids ?? []);
-      if (pageParam === 0) snapshot.current = { clusterId, ids };
-      else {
-        const cached = queryClient.getQueryData<InfiniteData<ClusterRecord>>(["cluster", clusterId, pageSize]);
-        const current = snapshot.current;
-        const expected = current && current.clusterId === clusterId ? current.ids
-          : cached?.pages[0] ? JSON.stringify(cached.pages[0].log_ids ?? []) : undefined;
-        if (expected === undefined || expected !== ids) {
-          throw new Error("Danh sách log đã thay đổi. Hãy làm mới để tải lại.");
-        }
-      }
-      return page;
-    },
-    getNextPageParam: (lastPage, pages) => {
-      const offset = pages.length * pageSize;
-      return offset < Math.min(lastPage.logs_total ?? 0, maxLogs) ? offset : undefined;
-    },
-    enabled: Boolean(clusterId),
+export const CLUSTER_LOG_BATCH_SIZE = 100;
+
+export function useCluster(clusterId: string | undefined, {
+  logsOffset = 0, refetchIntervalMs = false,
+}: { logsOffset?: number; refetchIntervalMs?: number | false } = {}) {
+  return useQuery({
+    queryKey: ["cluster", clusterId, CLUSTER_LOG_BATCH_SIZE, logsOffset],
+    queryFn: clusterId
+      ? ({ signal }) => getCluster(clusterId, { logsLimit: CLUSTER_LOG_BATCH_SIZE, logsOffset }, signal)
+      : skipToken,
     refetchInterval: refetchIntervalMs,
   });
 }
@@ -138,8 +121,8 @@ export function useUpdateIncident(clusterId: string) {
     mutationFn: (change: IncidentAction) => updateIncident(clusterId, change),
     onSuccess: async (incident) => {
       await queryClient.cancelQueries({ queryKey });
-      queryClient.setQueriesData<InfiniteData<ClusterRecord>>({ queryKey }, (data) =>
-        data ? { ...data, pages: data.pages.map((cluster) => ({ ...cluster, incident })) } : data,
+      queryClient.setQueriesData<ClusterRecord>({ queryKey }, (cluster) =>
+        cluster ? { ...cluster, incident } : cluster,
       );
       void queryClient.invalidateQueries({ queryKey: ASSIGNMENT_QUERY_KEY });
       void queryClient.invalidateQueries({ queryKey: CLUSTER_TRIAGE_QUERY_KEY });

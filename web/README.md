@@ -27,8 +27,8 @@ frontend (không có API route/BFF).
   top 10 cụm theo anomaly score, danh sách cụm dạng card (lọc theo status).
 - **Incident View** (`/clusters/:id`) — chi tiết cụm (score, signature, first/last seen), biểu đồ
   **xu hướng anomaly score theo thời gian** (khi cụm đã có ≥ 2 điểm lịch sử), toàn bộ log liên
-  quan (bảng ảo hoá, **phân trang** qua nút "Tải thêm log" — cụm hàng trăm log không tải hết một
-  lần, xem `GET /clusters/{id}` mục `logs_limit`/`logs_offset`/`logs_total`), click 1 dòng mở
+  quan (**10 log/trang**, tải theo lô 100 log qua `GET /clusters/{id}` với `logs_limit`/`logs_offset`.
+  Trong mỗi lô, log mới nhất hiện trước), click 1 dòng mở
   Dialog xem stack trace/metadata, danh sách trace — click 1 trace nhảy sang Search đã lọc sẵn,
   **hoặc bấm icon ↗ cạnh trace để mở thẳng distributed trace đó trên Jaeger** (xem mục
   "Tracing / Jaeger" bên dưới), và panel **"Điều tra với AI Assistant"** theo đợt đang xem.

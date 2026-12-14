@@ -33,7 +33,7 @@ async function mockIncident(
     { role: "user", content: "**văn bản người dùng**", created_at: now },
     { role: "assistant", content: savedReply, created_at: now },
   ];
-  const logs = Array.from({ length: 100 }, (_, index) => ({
+  const logs = Array.from({ length: 109 }, (_, index) => ({
     log_id: String(index), service: "demo-web", message: index === 0 ? validationMessage : "longLogToken".repeat(35),
     timestamp: now, level: "ERROR", trace_id: traceId, span_id: traceId.slice(0, 16),
     metadata: index === 0 ? { method: "POST" } : undefined,
@@ -61,10 +61,12 @@ async function mockIncident(
     if (path.endsWith("/conversation")) return route.fulfill({ json: { cluster_id: clusterId, ...scope, messages } });
     if (path.endsWith("/history")) return route.fulfill({ json: { cluster_id: clusterId, points: [] } });
     if (path === `/api/clusters/${clusterId}`) {
+      const offset = Number(searchParams.get("logs_offset"));
+      const limit = Number(searchParams.get("logs_limit") ?? 100);
       return route.fulfill({ json: {
         cluster_id: clusterId, status: "anomalous", service: "demo-web",
         signature: "LongIncidentPattern".repeat(22), score: 9, log_ids: logs.map(log => log.log_id),
-        first_seen: now, last_seen: now, trace_ids: [traceId], logs, logs_total: 150,
+        first_seen: now, last_seen: now, trace_ids: [traceId], logs: logs.slice(offset, offset + limit), logs_total: logs.length,
         incident,
       } });
     }
@@ -120,8 +122,8 @@ test("Incident View scrolls the page from a virtualized log table to formatted c
   expect(await page.evaluate(() => window.scrollY)).toBe(0);
   await page.getByRole("heading", { name: /Log trong cụm/ }).scrollIntoViewIfNeeded();
   await expect(page.locator("tbody tr").first()).toBeVisible();
-  expect(await page.locator("tbody tr").count()).toBeLessThan(100);
-  await expect(page.getByRole("button", { name: /Tải thêm 50 log/ })).toBeAttached();
+  await expect(page.locator("tbody tr")).toHaveCount(10);
+  await expect(page.getByRole("heading", { name: /1–10\/109/ })).toBeVisible();
 
   await prompt.scrollIntoViewIfNeeded();
   await expect.poll(async () => Math.abs((await header.boundingBox())?.y ?? 100)).toBeLessThanOrEqual(1);
@@ -200,6 +202,35 @@ test.describe("assistant conversation timestamps", () => {
     await expect(assistant.getByText("AI đang trả lời…", { exact: true })).toBeHidden();
     await expect(assistant.getByText("Câu hỏi đã lưu", { exact: true })).toBeVisible();
   });
+});
+
+test("pages cluster logs locally and fetches the next batch only when needed", async ({ page }) => {
+  await mockIncident(page);
+  const offsets: number[] = [];
+  page.on("request", request => {
+    const url = new URL(request.url());
+    if (url.pathname === `/api/clusters/${clusterId}`) offsets.push(Number(url.searchParams.get("logs_offset")));
+  });
+  await page.goto(`/clusters/${clusterId}`);
+  const section = page.getByRole("region", { name: "Log trong cụm" });
+  const button = (name: string) => section.getByRole("button", { name, exact: true });
+  await expect(button("Trang trước")).toBeDisabled();
+  // Ignore initial requests, including the development StrictMode remount.
+  offsets.length = 0;
+  await button("Trang 5").click();
+  await expect(section.getByRole("heading")).toContainText("41–50/109");
+  await button("Trang 7").click();
+  await button("Trang 9").click();
+  await button("Trang sau").click();
+  await expect(section.getByRole("heading")).toContainText("91–100/109");
+  expect(offsets).toEqual([]);
+  await button("Trang sau").click();
+  await expect(section.getByRole("heading")).toContainText("101–109/109");
+  await expect(section.locator("tbody tr")).toHaveCount(9);
+  await expect(button("Trang sau")).toBeDisabled();
+  await button("Trang trước").click();
+  await expect(section.locator("tbody tr")).toHaveCount(10);
+  expect(offsets).toEqual([100]);
 });
 
 test("incident log messages stay aligned and can open details on narrow screens", async ({ page }) => {

@@ -57,10 +57,12 @@ export function LogTable({
   logs,
   onTraceClick,
   pageScroll = false,
+  pagination,
 }: {
   logs: StructuredLog[];
   onTraceClick?: (traceId: string) => void;
   pageScroll?: boolean;
+  pagination?: { offset: number; limit: number };
 }) {
   const [activeLog, setActiveLog] = useState<StructuredLog | null>(null);
   const parentRef = useRef<HTMLDivElement>(null);
@@ -77,7 +79,11 @@ export function LogTable({
     [logs],
   );
 
-  const table = useReactTable({ data: sortedLogs, columns, getCoreRowModel: getCoreRowModel() });
+  const { offset = 0, limit } = pagination ?? {};
+  const pageLogs = useMemo(() => limit === undefined
+    ? sortedLogs : sortedLogs.slice(offset, offset + limit), [sortedLogs, offset, limit]);
+
+  const table = useReactTable({ data: pageLogs, columns, getCoreRowModel: getCoreRowModel() });
   const rows = table.getRowModel().rows;
 
   const panelVirtualizer = useVirtualizer({
@@ -124,7 +130,7 @@ export function LogTable({
     };
   }, [pageScroll, rows.length]);
 
-  if (logs.length === 0) {
+  if (pageLogs.length === 0) {
     return (
       <div className="rounded-lg border border-dashed p-10 text-center text-sm text-muted-foreground">
         Không có log nào khớp.
@@ -194,7 +200,7 @@ export function LogTable({
           </TableBody>
         </Table>
       </div>
-      <div className="border-t bg-muted/40 px-3 py-1.5 text-xs text-muted-foreground">{logs.length} log</div>
+      {!pagination && <div className="border-t bg-muted/40 px-3 py-1.5 text-xs text-muted-foreground">{logs.length} log</div>}
       <LogDetailDialog log={activeLog} open={activeLog !== null} onOpenChange={(o) => !o && setActiveLog(null)} />
     </div>
   );

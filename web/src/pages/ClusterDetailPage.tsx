@@ -9,7 +9,7 @@ import { readAutoRefresh } from "@/components/dashboard/auto-refresh";
 import { clusterLogCount } from "@/components/dashboard/cluster-views/types";
 import { ClusterStatusBadge } from "@/components/StatusBadge";
 import { CopyValue } from "@/components/CopyValue";
-import { LogTable } from "@/components/LogTable";
+import { ClusterLogs } from "@/components/incident/ClusterLogs";
 import { IncidentActions } from "@/components/incident/IncidentActions";
 import { IncidentEpisodes } from "@/components/incident/IncidentEpisodes";
 import { IncidentEvidence } from "@/components/incident/IncidentEvidence";
@@ -21,10 +21,6 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { ArrowLeft, ExternalLink, GitBranch } from "lucide-react";
 
 const TRACE_PREVIEW_COUNT = 40;
-// Khop mac dinh `logs_limit` cua GET /clusters/{id} (api-contract.md).
-const LOGS_PAGE_SIZE = 100;
-// Tran `logs_limit` cua API - xin qua muc nay API tra 422, nen phai chan o day.
-const LOGS_MAX = 1000;
 
 // Tach rieng chunk ECharts, cung ly do voi AnomalyScoreChart o DashboardPage.
 const ClusterScoreHistoryChart = lazy(() =>
@@ -55,11 +51,7 @@ export function ClusterDetailPage() {
   // Dung chung lua chon tu lam moi voi Dashboard (ke ca "Tat").
   const [autoRefreshMs] = useState(readAutoRefresh);
 
-  const { data, isLoading, isError, error, fetchNextPage, refetch, hasNextPage, isFetchingNextPage, isFetchNextPageError } =
-    useCluster(id, LOGS_PAGE_SIZE, LOGS_MAX, autoRefreshMs);
-  const cluster = data?.pages[0];
-  const logs = data?.pages.flatMap((page) => page.logs ?? []) ?? [];
-  const logsLoaded = (data?.pages.length ?? 0) * LOGS_PAGE_SIZE;
+  const { data: cluster, isLoading, isError, error } = useCluster(id, { refetchIntervalMs: autoRefreshMs });
   const { data: history } = useClusterHistory(id, autoRefreshMs);
 
   return (
@@ -221,42 +213,7 @@ export function ClusterDetailPage() {
               </div>
             )}
 
-            <section>
-              <h2 className="mb-3 text-sm font-semibold text-muted-foreground">
-                Log trong cụm
-                {cluster.logs_total !== undefined && (
-                  <span className="ml-1 font-normal">
-                    ({logs.length}/{cluster.logs_total})
-                  </span>
-                )}
-              </h2>
-              <LogTable
-                logs={logs}
-                pageScroll
-                onTraceClick={(traceId) => navigate(`/search?trace_id=${encodeURIComponent(traceId)}`)}
-              />
-
-              {cluster.logs_total !== undefined && cluster.logs_total > logsLoaded && (
-                <div className="mt-3 flex justify-center">
-                  {hasNextPage ? (
-                    <Button
-                      variant="outline"
-                      size="sm"
-                      disabled={isFetchingNextPage}
-                      onClick={() => void (isFetchNextPageError ? refetch() : fetchNextPage())}
-                    >
-                      {isFetchingNextPage ? "Đang tải…" : isFetchNextPageError ? "Thử tải lại" : `Tải thêm ${Math.min(LOGS_PAGE_SIZE, cluster.logs_total - logsLoaded)} log`}
-                    </Button>
-                  ) : (
-                    <p className="text-xs text-muted-foreground">
-                      Đã tải tối đa {LOGS_MAX} log — lọc tiếp bằng trang Search nếu cần xem phần
-                      còn lại.
-                    </p>
-                  )}
-                </div>
-              )}
-            </section>
-
+            <ClusterLogs key={cluster.cluster_id} cluster={cluster} refreshMs={autoRefreshMs} />
           </>
         )}
         {cluster && <Suspense fallback={<Skeleton className="h-[28rem]" />}>
