@@ -53,6 +53,31 @@ Dùng `precision_recall.py --labels <file.json> --predictions <predictions.json>
 cho cùng khoảng đánh giá. Để đo recall, bổ sung cả sự cố được xác nhận độc lập
 trong khoảng này mà detector đã bỏ sót.
 
+## Phân công và nhận thông báo sự cố
+
+Sau khi đăng nhập, bạn có thể mở **Thông báo công việc** ở góc trên bên phải
+của Dashboard, Search log, Incident View và Trạng thái hệ thống. Số trên chuông
+là số đợt đang chờ chính bạn tiếp nhận. Mở danh sách hoặc xem chi tiết vẫn giữ
+nguyên số này. Chuông hiển thị 8 việc mỗi trang, mới giao trước.
+
+| Trạng thái xử lý | Cách phối hợp |
+|---|---|
+| **Chưa phân công** | Bấm **Tiếp nhận** để tự xử lý hoặc **Giao việc** để chọn đồng đội. |
+| **Chờ tiếp nhận** | Người được giao mở chuông, chọn sự cố, kiểm tra đợt rồi bấm **Tiếp nhận**. Trong lúc chờ, hệ thống vẫn xét cảnh báo theo quy tắc hiện tại. |
+| **Đang xử lý** | Việc đã rời chuông. Mọi admin có thể **Chuyển việc** hoặc **Trả việc**, kèm lý do. Người mới cần tiếp nhận lại. Trả việc đưa đợt về **Chưa phân công**. |
+| **Đã đóng** | Mọi admin có thể đóng sự cố. Xem lịch sử của đợt để biết ai nhận, ai chuyển và ai đóng. Một đợt mới của cùng cụm bắt đầu chưa có người phụ trách. |
+
+Chuông kiểm tra mỗi 15 giây khi tab đang hiển thị, kể cả khi Dashboard tắt tự
+làm mới. Khi trở lại tab hoặc mở chuông, ứng dụng kiểm tra lại. Nếu thấy dấu
+**!**, mở chuông và bấm **Thử lại**. Chuông lấy mọi việc còn chờ bạn nhận,
+còn **Xem trên Dashboard · 7 ngày** áp dụng khoảng thời gian 7 ngày nên có thể
+hiển thị ít việc hơn.
+
+Để thử với hai tài khoản, mở hai hồ sơ trình duyệt riêng. Admin A giao một
+đợt cho B. B giữ trang Search log mở, đợi chuông cập nhật, chọn đợt và bấm
+**Tiếp nhận**. Kiểm tra số trên chuông của B giảm và làm mới Dashboard của A
+để thấy B đang xử lý.
+
 ## Vận hành Jaeger Badger và retention trace
 
 - `jaeger-data` mount tại `/badger`; span nằm trong `/badger/data`, index trong `/badger/key`.
@@ -527,7 +552,7 @@ npm run dev -- --host 127.0.0.1 --port 5174 --strictPort
 
 1. Vào [Dashboard local](http://127.0.0.1:5174), đăng nhập bằng tài khoản dành riêng cho demo
    `recurrence-admin` / `recurrence-demo-149`. Mở liên kết Incident View mà script in ra.
-2. Đợt 1 ở **Alerted** và **Chưa tiếp nhận**. Bấm **Tiếp nhận** rồi **Đóng sự cố**, chọn
+2. Đợt 1 ở **Alerted** và **Chưa phân công**. Bấm **Tiếp nhận** rồi **Đóng sự cố**, chọn
    kết luận sự cố thật và lưu. Bảng **Đã đóng** hiển thị cụm vừa xử lý.
 3. Quay về PowerShell ở gốc repo để tạo và xác minh đợt 2.
 
