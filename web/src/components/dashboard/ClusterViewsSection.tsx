@@ -197,7 +197,7 @@ export function ClusterViewsSection({ facets, status, service, onStatusChange, o
             {views.map(({ value, label }) => <TabsTrigger key={value} value={value}>{label}</TabsTrigger>)}
           </TabsList>
         </div>
-        <div className="grid min-w-0 gap-4 lg:grid-cols-[180px_minmax(0,1fr)]">
+        <div className={`grid min-w-0 gap-4 ${tableActive ? "lg:grid-cols-[9rem_minmax(0,1fr)]" : "lg:grid-cols-[180px_minmax(0,1fr)]"}`}>
           <aside className="space-y-4 lg:sticky lg:top-6 lg:self-start">
             {tableActive ? (
               <>

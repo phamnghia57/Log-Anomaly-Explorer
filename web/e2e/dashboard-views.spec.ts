@@ -161,6 +161,13 @@ test("switches all views and reuses the same cluster preview history", async ({ 
     await expect(tab).toHaveAttribute("aria-selected", "true");
     const panel = section.getByRole("tabpanel", { name, exact: true });
     await expect(panel.getByRole("button", { name: /^Mở cụm Pattern / })).toHaveCount(visibleCount);
+    if (name === "Table") {
+      const headers = panel.getByRole("columnheader");
+      await expect(headers.nth(0)).toHaveText("Phát hiện");
+      await expect(headers.nth(1)).toHaveText("Xử lý");
+      const scroller = panel.locator('[data-slot="table-container"]');
+      await expect.poll(() => scroller.evaluate((element) => element.scrollWidth - element.clientWidth)).toBe(0);
+    }
     const open = panel.getByRole("button", { name: /^Mở cụm Pattern 1(?: · demo-web · .+)?$/ });
     await open.click();
     await expect(detail.getByText("c1", { exact: true })).toBeVisible();
@@ -550,7 +557,7 @@ test("distinguishes the zero baseline from recorded score history in Table", asy
   const table = page.getByRole("table", { name: "Bảng cụm bất thường" });
   const trend = (index: number) => table.getByRole("row").filter({
     has: page.getByRole("button", { name: `Mở cụm ${clusters[index - 1].signature}`, exact: true }),
-  }).getByRole("cell").nth(5);
+  }).locator(`[data-cluster-history-id="c${index}"]`);
 
   await trend(1).scrollIntoViewIfNeeded();
   const positive = trend(1).getByRole("img", { name: /^1 lần đo: score 60\.00/ });
@@ -602,7 +609,7 @@ test("loads Table history when the trend column enters the horizontal viewport",
     has: page.getByRole("button", { name: "Mở cụm Pattern 18", exact: true }),
   });
   const status = row.getByRole("cell").first();
-  const trend = row.getByRole("cell").nth(5);
+  const trend = row.getByRole("cell").filter({ has: page.locator('[data-cluster-history-id="c18"]') });
   const chart = trend.getByRole("img", { name: "Anomaly score history" });
   await status.evaluate((element) => element.scrollIntoView({ block: "center", inline: "nearest" }));
   await expect(status).toBeInViewport();
