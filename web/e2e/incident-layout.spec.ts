@@ -106,7 +106,7 @@ test("sidebar fits and logo stays centered as Incident View changes width", asyn
   await expect.poll(() => pageFitsViewport(page)).toBe(true);
 });
 
-test("Incident View scrolls the page from a virtualized log table to formatted chat", async ({ page }) => {
+test("opens formatted chat above the log table without scrolling Incident View", async ({ page }) => {
   const resizeErrors: string[] = [];
   page.on("pageerror", error => {
     if (error.message.includes("ResizeObserver loop")) resizeErrors.push(error.message);
@@ -115,17 +115,19 @@ test("Incident View scrolls the page from a virtualized log table to formatted c
   await page.goto(`/clusters/${clusterId}`);
   const header = page.locator("main header");
   const prompt = page.getByPlaceholder("Hỏi về nguyên nhân, cách sửa…");
-  await expect(page.getByRole("heading", { name: "Điều tra với AI Assistant" })).toBeAttached();
   const assistant = page.getByRole("region", { name: "Điều tra với AI Assistant" });
-  await expect(assistant.getByText(/Hội thoại theo đợt #1/)).toBeVisible();
-  await expect(assistant.getByText(/Đợt đang xem bắt đầu lúc/)).toBeVisible();
+  await expect(assistant).toHaveCount(0);
   expect(await page.evaluate(() => window.scrollY)).toBe(0);
   await page.getByRole("heading", { name: /Log trong cụm/ }).scrollIntoViewIfNeeded();
   await expect(page.locator("tbody tr").first()).toBeVisible();
   await expect(page.locator("tbody tr")).toHaveCount(10);
   await expect(page.getByRole("heading", { name: /1–10\/109/ })).toBeVisible();
 
-  await prompt.scrollIntoViewIfNeeded();
+  const beforeOpen = await page.evaluate(() => window.scrollY);
+  await page.getByRole("button", { name: "Mở AI Assistant" }).click();
+  await expect(assistant.getByText(/Hội thoại theo đợt #1/)).toBeVisible();
+  await expect(assistant.getByText(/Giờ địa phương/)).toBeVisible();
+  expect(await page.evaluate(() => window.scrollY)).toBe(beforeOpen);
   await expect.poll(async () => Math.abs((await header.boundingBox())?.y ?? 100)).toBeLessThanOrEqual(1);
   await expect(prompt).toBeInViewport();
   await expect(page.locator("strong", { hasText: "Bằng chứng" })).toBeVisible();
@@ -139,11 +141,69 @@ test("Incident View scrolls the page from a virtualized log table to formatted c
       && element.scrollHeight - element.clientHeight > 2
     ).length
   )).toBe(0);
+  await prompt.fill("Tin nháp");
+  await prompt.press("Escape");
+  await expect(assistant).toBeHidden();
+  await expect(page.getByRole("button", { name: "Mở AI Assistant" })).toBeFocused();
+  await page.getByRole("button", { name: "Mở AI Assistant" }).click();
+  await expect(prompt).toHaveValue("Tin nháp");
   expect(resizeErrors).toEqual([]);
 });
 
 test.describe("assistant conversation timestamps", () => {
   test.use({ timezoneId: "Asia/Ho_Chi_Minh" });
+
+  test("shows local evidence, expandable references and the original answer on mobile", async ({ page }) => {
+    await page.setViewportSize({ width: 390, height: 740 });
+    const stamp = "2026-12-14T07:07:59.762683+00:00";
+    const id = "0e004baa5a707e2077bb82c704464b13";
+    const path = "/app/demo-app/src/main.py";
+    const content = [
+      "**Bằng chứng** (07:07:31.851360 → 07:07:59.763683 UTC)",
+      "",
+      `- [${stamp}] trace_id=${id}`,
+      `- File "${path}", line 189 · 07:07:59.138254`,
+      "- 10:00:00 chưa rõ múi giờ.",
+      "- 07:07:40.123 UTC+07:00",
+      "- 07:07 UTC",
+      "",
+      "```", stamp, "```",
+    ].join("\n");
+    await mockIncident(page, undefined, {
+      incident: {
+        episode_id: `${clusterId}:1`, episode: 1, status: "resolved",
+        window_from: "2026-12-14T07:07:31.851360Z", window_to: "2026-12-14T07:07:59.763683Z",
+      },
+      messages: [
+        { role: "user", content: stamp, created_at: "2026-12-14T07:09:49Z" },
+        { role: "assistant", content, created_at: "2026-12-14T07:09:51Z" },
+      ],
+    });
+    await page.goto(`/clusters/${clusterId}`);
+    await page.getByRole("button", { name: "Mở AI Assistant" }).click();
+    const list = page.getByRole("log", { name: "Tin nhắn" });
+    await expect(list).toContainText("14:07:31 – 14:07:59");
+    await expect(list.getByTitle(stamp)).toHaveText("14/12/2026 14:07:59");
+    await expect(list.getByTitle("07:07:59.138254")).toHaveText("14:07:59");
+    await expect(list).toContainText("10:00:00 chưa rõ múi giờ.");
+    await expect(list).toContainText("07:07:40.123 UTC+07:00");
+    await expect(list.getByTitle("07:07 UTC")).toHaveText("14:07");
+    await expect(list.getByText(stamp, { exact: true })).toHaveCount(2);
+    await expect(list.getByTitle(path)).toHaveText("main.py");
+    await expect(list.getByTitle(id)).not.toHaveText(id);
+    await list.getByTitle(id).click();
+    const popover = page.getByRole("dialog", { name: "ID" });
+    await expect(popover.getByText(id, { exact: true })).toBeVisible();
+    await expect(popover.getByRole("button", { name: "Sao chép ID" })).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(popover).toBeHidden();
+    await expect(list).toBeVisible();
+    expect(await list.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
+    await list.getByRole("button", { name: "Xem bản gốc" }).click();
+    await expect(list.locator("pre")).toHaveText(content);
+    await list.getByRole("button", { name: "Xem bản dễ đọc" }).click();
+    await expect(list.getByTitle(path)).toBeVisible();
+  });
 
   test("shows earlier messages and adds the latest timestamp only after the stream is saved", async ({ page }) => {
     const windowFrom = "2026-12-05T17:03:00Z";
@@ -181,6 +241,7 @@ test.describe("assistant conversation timestamps", () => {
     }, { clusterId, messages, reply });
 
     await page.goto(`/clusters/${clusterId}`);
+    await page.getByRole("button", { name: "Mở AI Assistant" }).click();
     const assistant = page.getByRole("region", { name: "Điều tra với AI Assistant" });
     await expect(assistant.getByText(/Hội thoại theo đợt #2/)).toBeVisible();
     const timestamp = (value: string) => assistant.locator(`time[datetime="${value}"]`);
@@ -260,20 +321,21 @@ test("a reply completes without pulling the reader away from older messages", as
   const reply = new Promise<void>(resolve => { finishReply = resolve; });
   await mockIncident(page, reply);
   await page.goto(`/clusters/${clusterId}`);
+  await page.getByRole("button", { name: "Mở AI Assistant" }).click();
   const prompt = page.getByPlaceholder("Hỏi về nguyên nhân, cách sửa…");
   await prompt.fill("Hỏi thử");
   await page.getByRole("button", { name: "Gửi câu hỏi" }).click();
   await expect(page.getByRole("button", { name: "Dừng", exact: true })).toBeVisible();
   await expect(prompt).toBeInViewport();
-  await page.evaluate(() => {
-    // The viewport can move before the browser delivers its scroll event.
-    window.addEventListener("scroll", (event) => event.stopImmediatePropagation(), { capture: true, once: true });
-    window.scrollTo(0, 0);
+  const list = page.getByRole("log", { name: "Tin nhắn" });
+  await expect.poll(() => list.evaluate(el => el.scrollTop)).toBeGreaterThan(0);
+  await list.evaluate(el => {
+    el.addEventListener("scroll", event => event.stopImmediatePropagation(), { capture: true, once: true });
+    el.scrollTop = 0;
   });
-  await expect.poll(() => page.evaluate(() => window.scrollY)).toBe(0);
   finishReply();
   await expect(page.locator("strong", { hasText: "Kết luận mới" })).toBeVisible();
-  await expect.poll(() => page.evaluate(() => window.scrollY)).toBe(0);
+  await expect.poll(() => list.evaluate(el => el.scrollTop)).toBe(0);
 });
 
 test("the chat follows a long reply while the reader stays near the composer", async ({ page }) => {
@@ -281,14 +343,17 @@ test("the chat follows a long reply while the reader stays near the composer", a
   const reply = new Promise<void>(resolve => { finishReply = resolve; });
   await mockIncident(page, reply);
   await page.goto(`/clusters/${clusterId}`);
+  await page.getByRole("button", { name: "Mở AI Assistant" }).click();
   const prompt = page.getByPlaceholder("Hỏi về nguyên nhân, cách sửa…");
   await prompt.fill("Hỏi thử");
   await page.getByRole("button", { name: "Gửi câu hỏi" }).click();
   await expect(page.getByRole("button", { name: "Dừng", exact: true })).toBeVisible();
   await expect(prompt).toBeInViewport();
-  const beforeReply = await page.evaluate(() => window.scrollY);
+  const list = page.getByRole("log", { name: "Tin nhắn" });
+  const beforeReply = await list.evaluate(el => el.scrollTop);
   finishReply();
   await expect(prompt).toBeEnabled();
   await expect(prompt).toBeInViewport();
-  await expect.poll(() => page.evaluate(() => window.scrollY)).toBeGreaterThan(beforeReply);
+  await expect.poll(() => list.evaluate(el => el.scrollTop)).toBeGreaterThan(beforeReply);
+  expect(await page.evaluate(() => window.scrollY)).toBe(0);
 });

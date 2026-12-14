@@ -56,7 +56,7 @@ export function ClusterDetailPage() {
 
   return (
     <AppShell title="Incident View" pageScroll>
-      <div className="space-y-6">
+      <div className="space-y-6 pb-16">
         <Button variant="ghost" size="sm" asChild className="-ml-2 gap-1.5">
           <Link to={{ pathname: "/", search: dashboardSearch }}>
             <ArrowLeft className="h-4 w-4" />
@@ -216,7 +216,7 @@ export function ClusterDetailPage() {
             <ClusterLogs key={cluster.cluster_id} cluster={cluster} refreshMs={autoRefreshMs} />
           </>
         )}
-        {cluster && <Suspense fallback={<Skeleton className="h-[28rem]" />}>
+        {cluster && <Suspense fallback={null}>
           <AssistantPanel key={cluster.cluster_id} clusterId={cluster.cluster_id}
             episode={archived ?? cluster.incident ?? undefined} archived={Boolean(archived)} />
         </Suspense>}

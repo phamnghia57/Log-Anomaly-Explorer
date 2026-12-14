@@ -88,6 +88,7 @@ test("keeps an in-flight reply with its original episode when a recurrence chang
     };
   }, { clusterId, episodeId: first.episode_id, reply });
   await page.goto(`/clusters/${clusterId}`);
+  await page.getByRole("button", { name: "Mở AI Assistant" }).click();
 
   const panel = page.getByRole("region", { name: "Điều tra với AI Assistant" });
   const prompt = panel.getByPlaceholder("Hỏi về nguyên nhân, cách sửa…");
@@ -99,6 +100,11 @@ test("keeps an in-flight reply with its original episode when a recurrence chang
   await panel.getByRole("button", { name: "Về hội thoại theo đợt" }).click();
   await expect(prompt).toHaveValue("Câu hỏi cho đợt một");
   await panel.getByRole("button", { name: "Gửi câu hỏi" }).click();
+  await expect(panel.getByText("Đang trả lời cho đợt một", { exact: true })).toBeVisible();
+
+  await panel.getByRole("button", { name: "Thu nhỏ AI Assistant" }).click();
+  await expect(panel).toBeHidden();
+  await page.getByRole("button", { name: "Mở AI Assistant" }).click();
   await expect(panel.getByText("Đang trả lời cho đợt một", { exact: true })).toBeVisible();
 
   state.current = second;
@@ -128,6 +134,7 @@ test("keeps an in-flight reply with its original episode when a recurrence chang
   await expect(prompt).toHaveValue("Tin nháp riêng của đợt hai");
 
   await page.reload();
+  await page.getByRole("button", { name: "Mở AI Assistant" }).click();
   await expect(panel.getByText(/Hội thoại theo đợt #2/)).toBeVisible();
   await expect(prompt).toHaveValue("");
   await page.getByText("Lịch sử các đợt", { exact: true }).click();
@@ -141,6 +148,7 @@ test("handles load errors and a closed-episode conflict without falling back to 
   const { state, reads, sends } = await mockConversations(page);
   state.failLoads = true;
   await page.goto(`/clusters/${clusterId}`);
+  await page.getByRole("button", { name: "Mở AI Assistant" }).click();
   const panel = page.getByRole("region", { name: "Điều tra với AI Assistant" });
   await expect(panel.getByRole("alert")).toContainText("Không tải được hội thoại này.");
   await expect(panel.getByText("Đợt này chưa có tin nhắn.")).toHaveCount(0);
@@ -171,6 +179,7 @@ test("opens legacy chat read-only when the current episode is unavailable", asyn
   const { state, reads } = await mockConversations(page);
   state.current = null;
   await page.goto(`/clusters/${clusterId}`);
+  await page.getByRole("button", { name: "Mở AI Assistant" }).click();
   const panel = page.getByRole("region", { name: "Điều tra với AI Assistant" });
   await expect(panel.getByText(/Chưa xác định được đợt hiện tại/)).toBeVisible();
   expect(reads).toEqual([]);
