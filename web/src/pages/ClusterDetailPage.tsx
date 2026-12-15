@@ -47,14 +47,17 @@ export function ClusterDetailPage() {
   const { id } = useParams<{ id: string }>();
   const navigate = useNavigate();
   const [showAllTraces, setShowAllTraces] = useState(false);
-  const [logsLimit, setLogsLimit] = useState(LOGS_PAGE_SIZE);
   const [selection, setSelection] = useState<{ clusterId: string; episode: IncidentEpisode }>();
   const archived = selection?.clusterId === id ? selection?.episode : undefined;
 
   // Dung chung lua chon tu lam moi voi Dashboard (ke ca "Tat").
   const [autoRefreshMs] = useState(readAutoRefresh);
 
-  const { data: cluster, isLoading, isError, error } = useCluster(id, logsLimit, autoRefreshMs);
+  const { data, isLoading, isError, error, fetchNextPage, refetch, hasNextPage, isFetchingNextPage, isFetchNextPageError } =
+    useCluster(id, LOGS_PAGE_SIZE, LOGS_MAX, autoRefreshMs);
+  const cluster = data?.pages[0];
+  const logs = data?.pages.flatMap((page) => page.logs ?? []) ?? [];
+  const logsLoaded = (data?.pages.length ?? 0) * LOGS_PAGE_SIZE;
   const { data: history } = useClusterHistory(id, autoRefreshMs);
 
   return (
@@ -215,27 +218,26 @@ export function ClusterDetailPage() {
                 Log trong cụm
                 {cluster.logs_total !== undefined && (
                   <span className="ml-1 font-normal">
-                    ({cluster.logs?.length ?? 0}/{cluster.logs_total})
+                    ({logs.length}/{cluster.logs_total})
                   </span>
                 )}
               </h2>
               <LogTable
-                logs={cluster.logs ?? []}
+                logs={logs}
                 pageScroll
                 onTraceClick={(traceId) => navigate(`/search?trace_id=${encodeURIComponent(traceId)}`)}
               />
 
-              {cluster.logs_total !== undefined && cluster.logs_total > logsLimit && (
+              {cluster.logs_total !== undefined && cluster.logs_total > logsLoaded && (
                 <div className="mt-3 flex justify-center">
-                  {logsLimit < LOGS_MAX ? (
+                  {hasNextPage ? (
                     <Button
                       variant="outline"
                       size="sm"
-                      onClick={() =>
-                        setLogsLimit((current) => Math.min(current + LOGS_PAGE_SIZE, LOGS_MAX))
-                      }
+                      disabled={isFetchingNextPage}
+                      onClick={() => void (isFetchNextPageError ? refetch() : fetchNextPage())}
                     >
-                      {`Tải thêm ${Math.min(LOGS_PAGE_SIZE, cluster.logs_total - logsLimit)} log`}
+                      {isFetchingNextPage ? "Đang tải…" : isFetchNextPageError ? "Thử tải lại" : `Tải thêm ${Math.min(LOGS_PAGE_SIZE, cluster.logs_total - logsLoaded)} log`}
                     </Button>
                   ) : (
                     <p className="text-xs text-muted-foreground">
