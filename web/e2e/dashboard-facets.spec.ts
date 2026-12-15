@@ -1,4 +1,6 @@
 import { expect, test } from "@playwright/test";
+import type { ClusterRecord } from "../src/lib/api";
+import { triagePath, triageResponse } from "./triage-fixture";
 
 // Cross-filter giua 2 facet: logic dem da co unit test
 // (src/components/dashboard/facet-filters.test.ts), nhung chi test o day moi
@@ -30,7 +32,10 @@ test("facet Status va Service dem cheo nhau, khong tu loc chinh no", async ({ pa
     await route.fulfill({ json, headers: { "Access-Control-Allow-Origin": "*" } });
   });
 
-  await page.goto("/");
+  await page.route(triagePath, (route) => route.fulfill({
+    json: triageResponse(clusters as ClusterRecord[], new URL(route.request().url()).searchParams),
+  }));
+  await page.goto("/?mode=all");
   await expect(page.getByRole("heading", { name: "Dashboard", exact: true })).toBeVisible();
 
   const serviceNav = page.getByRole("navigation", { name: "Lọc theo service" });

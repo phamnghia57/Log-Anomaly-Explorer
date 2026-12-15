@@ -1,4 +1,4 @@
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { focusManager, QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter, useLocation } from "react-router-dom";
@@ -12,6 +12,7 @@ const session = () => ({ token: "test-admin-token", session_id: "test-session", 
 
 function emptyApiResponse(url: string) {
   const path = new URL(url, "http://test").pathname;
+  if (path.endsWith("/clusters/triage/notifications")) return Response.json({ total: 0, items: [] });
   if (path.endsWith("/search")) return Response.json({ total: 0, results: [] });
   if (path.endsWith("/search/aggregations")) return Response.json({ histogram: [], levels: [], services: [] });
   return Response.json({ total: 0, clusters: [] });
@@ -84,6 +85,24 @@ describe("frontend authentication integration", () => {
       expect(fetchMock).not.toHaveBeenCalled();
     },
   );
+
+  it("pauses assignment polling in a hidden tab and refreshes on return", async () => {
+    vi.useFakeTimers();
+    saveSession(session());
+    const polls = () => fetchMock.mock.calls.filter(([url]) => url.includes("/triage/notifications"));
+    try {
+      renderApp("/search");
+      await act(async () => { await vi.advanceTimersByTimeAsync(5); });
+      expect(polls()).toHaveLength(1);
+      focusManager.setFocused(false);
+      await act(async () => { await vi.advanceTimersByTimeAsync(31_000); });
+      expect(polls()).toHaveLength(1);
+      await act(async () => { focusManager.setFocused(true); await vi.advanceTimersByTimeAsync(5); });
+      expect(polls()).toHaveLength(2);
+    } finally {
+      focusManager.setFocused(undefined);
+    }
+  });
 
   it("allows an admin to load the dashboard and use the existing sidebar navigation", async () => {
     const current = session();
@@ -168,6 +187,7 @@ describe("frontend authentication integration", () => {
     renderApp("/system-status");
     await act(async () => { await startup; await vi.advanceTimersByTimeAsync(1); });
     expect(screen.getByRole("heading", { name: "Trạng thái hệ thống" })).toBeVisible();
+    expect(screen.queryByRole("button", { name: "Thông báo công việc" })).not.toBeInTheDocument();
     expect(screen.getByRole("heading", { name: "Clustering Worker" })).toBeVisible();
     const polls = () => fetchMock.mock.calls.filter(([url]) => url.endsWith("/clustering/health"));
     expect(polls()).toHaveLength(1);
@@ -196,7 +216,9 @@ describe("frontend authentication integration", () => {
     expect(getSession()).toBeNull();
     expect(localStorage.getItem(AUTH_STORAGE_KEY)).toBeNull();
     expectEmptyCache();
-    expect(fetchMock).toHaveBeenCalledTimes(1);
+    // The search and header queries start together. Neither may retry a rejected token.
+    expect(fetchMock.mock.calls.map(([url]) => new URL(url).pathname).sort())
+      .toEqual(["/api/clusters/triage/notifications", "/api/search"]);
     expect(JSON.parse(screen.getByTestId("location").textContent!)).toEqual({ path: "/login", state: { from: "/search?trace_id=abc" } });
   });
 

@@ -62,27 +62,50 @@ Danh sách cụm bất thường, đọc từ dữ liệu do Nam ghi theo [`clus
 
 ### `GET /clusters/triage`
 
-Bảng Dashboard theo **đợt hiện tại** của mỗi cụm. Yêu cầu Bearer JWT admin.
+Bốn chế độ Dashboard dùng chung danh sách theo **đợt hiện tại** của mỗi cụm. Yêu cầu Bearer JWT admin.
 
 | Query param | Giá trị |
 |---|---|
 | `mode` | `needs_attention` (mặc định), `resolved`, `all` |
+| `work` | Chỉ với `needs_attention`. `all`, `unassigned`, `pending`, `in_progress`, `mine` hoặc `pending_mine` |
+| `assignee` | Tên đăng nhập người phụ trách, chỉ với `needs_attention` |
 | `since` | ISO 8601 datetime, lọc theo `last_seen` như `GET /clusters` |
 | `status`, `service` | Bộ lọc phát hiện (`normal`, `anomalous`, `alerted`) và tên service (`unknown` nếu thiếu) |
 | `sort`, `direction` | `default` (mặc định), `last_seen`, `score`, `logs`; `asc` hoặc `desc` (mặc định) |
 | `limit`, `offset` | Mặc định 25 và 0. `limit` tối đa 100 |
 
-Trả `{ total, clusters, detection_counts, service_counts, incident_available }`. Các hàng
+Trả `{ total, clusters, detection_counts, service_counts, mode_counts, work_counts, incident_available }`. Các hàng
 là dữ liệu cụm với `logs_total` thay cho `log_ids`, và `handling` chứa `episode_id`,
-`status` (`open`, `acknowledged`, `resolved`), `resolved_at` (có thể `null`).
+`status` (`open`, `acknowledged`, `resolved`), `revision` và các trường `assigned_to/by/at`, `acknowledged_by/at`, `resolved_by/at`.
 `handling: null` khi không có đợt hoặc `incident_available: false`. `total` đếm
-toàn bộ kết quả sau lọc. Hai nhóm số đếm áp dụng bộ lọc của nhóm còn lại trước khi phân trang.
+toàn bộ kết quả sau lọc. Số đếm `mode_counts` theo bộ lọc phát hiện và service trước khi phân trang.
+`work_counts` tính thêm người phụ trách, `mine` gồm cả đang chờ và đã tiếp nhận.
+Danh tính của người xem lấy từ phiên đăng nhập.
 
-`needs_attention` luôn ưu tiên `open` trước `acknowledged` và mặc định xếp theo
+`needs_attention` ưu tiên chưa phân công, chờ tiếp nhận, rồi đang xử lý và mặc định xếp theo
 `last_seen` giảm dần trong mỗi nhóm. `resolved` mặc định xếp theo thời điểm đóng,
 `all` theo score. Các hàng bằng nhau được xếp theo `cluster_id` tăng dần.
 Nếu kho incident không khả dụng, `needs_attention` và `resolved` trả HTTP 503
 với `error: incident_storage_unavailable`. `all` vẫn trả dữ liệu cụm với `incident_available: false`.
+
+### `GET /clusters/triage/notifications`
+
+Chuông hiển thị các đợt `open` có `assigned_to` trùng với `sub` của JWT admin.
+Không nhận tên tài khoản từ client. Kết quả độc lập với bộ lọc và khoảng thời gian
+Dashboard. Đọc danh sách không thay đổi trạng thái hoặc quy tắc gửi cảnh báo.
+
+- `limit` mặc định 8, tối đa 25. `offset` mặc định 0. Tổng hai tham số tối đa 10.000.
+- `total` đếm toàn bộ việc chờ người đăng nhập nhận. `items` xếp theo `assigned_at`
+  giảm dần, sau đó `episode_id` tăng dần. Mỗi mục gồm `cluster_id`, `episode_id`,
+  `episode`, `revision`, `service`, `signature`, `assigned_by` và `assigned_at`.
+- Trả `Cache-Control: private, no-store`. Lỗi kho sự cố hoặc kết quả thiếu trả 503.
+  Phiên không hợp lệ trả 401. Tham số phân trang sai trả 422.
+- Khi tiếp nhận, chuyển sang người khác, trả việc hoặc đóng, mục sẽ rời danh sách.
+  Đợt mới chỉ hiện khi được giao lại.
+
+### `GET /clusters/triage/assignees`
+
+Yêu cầu Bearer JWT admin. Trả `{ viewer, usernames }` gồm tên người đăng nhập và các tên admin còn hoạt động.
 
 ### `GET /clusters/{cluster_id}`
 Chi tiết một cụm — dùng cho Incident View.
@@ -140,8 +163,14 @@ dữ liệu chưa khả dụng.
 
 ### `PATCH /clusters/{cluster_id}`
 
-Yêu cầu Bearer JWT admin. Gửi `episode_id` và `action` là `acknowledge` hoặc
-`resolve`. Resolve cần `disposition` (`confirmed_incident` hoặc `false_positive`),
+Yêu cầu Bearer JWT admin. Gửi `episode_id`, `action` và `expected_revision` từ lần đọc gần nhất.
+Trường phiên bản bắt buộc với ba thao tác phân công. Đợt cũ hoặc chưa ghi có phiên bản 0.
+
+- `assign` giao việc chưa có chủ cho một admin khác qua `assigned_to`.
+- `reassign` chuyển cho admin khác, cần `assigned_to` và `reason`. `unassign` trả việc, cần `reason` (1–500 ký tự).
+- Giao, chuyển hoặc trả đều giữ `open` để tiếp tục xét cảnh báo. `acknowledge` cho phép tự nhận việc trống hoặc nhận việc được giao cho chính mình.
+- Mỗi thay đổi ghi vào `assignment_history` của đợt gồm `action, actor, from_user, to_user, at, reason`. Đợt mới bắt đầu với lịch sử rỗng.
+- Mọi admin có thể đóng bằng `resolve`. Thao tác này cần `disposition` (`confirmed_incident` hoặc `false_positive`),
 `note` và khoảng `[window_from, window_to)` có múi giờ. Trả 200 với bản ghi
 incident, 404 khi thiếu cluster, 409 khi đợt hoặc trạng thái đã thay đổi, 422
 khi body sai và 503 khi kho không khả dụng. Có thể đóng trực tiếp từ trạng thái

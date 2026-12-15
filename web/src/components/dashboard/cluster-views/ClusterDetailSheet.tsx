@@ -1,7 +1,9 @@
 import { lazy, Suspense } from "react";
 import type { UseQueryResult } from "@tanstack/react-query";
-import { Link } from "react-router-dom";
+import { Link, useLocation } from "react-router-dom";
 import { X } from "lucide-react";
+import { AssignmentActions } from "@/components/incident/AssignmentActions";
+import { HandlingBadge } from "@/components/incident/HandlingBadge";
 import { ClusterStatusBadge } from "@/components/StatusBadge";
 import { Button } from "@/components/ui/button";
 import { Sheet, SheetClose, SheetContent, SheetDescription, SheetTitle } from "@/components/ui/sheet";
@@ -18,19 +20,20 @@ export function ClusterDetailSheet({ cluster, historyQuery, onClose, onRestoreFo
   onClose: () => void;
   onRestoreFocus: () => void;
 }) {
+  const location = useLocation();
   return (
     <Sheet open={Boolean(cluster)} onOpenChange={(open) => { if (!open) onClose(); }}>
       <SheetContent
         showCloseButton={false}
-        className="overflow-y-auto p-5 data-[side=right]:w-full sm:data-[side=right]:max-w-xl"
+        className="gap-2 overflow-y-auto p-3 data-[side=right]:w-full sm:data-[side=right]:max-w-xl"
         onCloseAutoFocus={(event) => { event.preventDefault(); onRestoreFocus(); }}
       >
         {cluster && (
           <>
             <div className="flex items-start justify-between gap-2">
-              <div className="min-w-0">
+              <div className="flex min-w-0 flex-wrap items-baseline gap-x-3">
                 <SheetTitle>Chi tiết cụm</SheetTitle>
-                <SheetDescription className="mt-1 break-all font-mono">{cluster.cluster_id}</SheetDescription>
+                <SheetDescription className="break-all font-mono text-xs">{cluster.cluster_id}</SheetDescription>
               </div>
               <SheetClose asChild>
                 <Button type="button" variant="ghost" size="icon" aria-label="Đóng chi tiết cụm">
@@ -40,17 +43,25 @@ export function ClusterDetailSheet({ cluster, historyQuery, onClose, onRestoreFo
             </div>
             <div className="flex flex-wrap items-center gap-2">
               <ClusterStatusBadge status={cluster.status} />
+              <HandlingBadge incident={cluster.incidentAvailable ? cluster.handling : null} available={cluster.incidentAvailable} />
               <span className="break-all font-mono text-xs text-muted-foreground">{serviceOf(cluster)}</span>
             </div>
+            {cluster.handling?.assigned_by && cluster.handling.assigned_by !== cluster.handling.assigned_to
+              && cluster.incidentAvailable && (
+                <p className="text-xs text-muted-foreground wrap-anywhere">
+                  Giao bởi {cluster.handling.assigned_by}
+                  {cluster.handling.assigned_at && " · " + formatDateTime(cluster.handling.assigned_at)}
+                </p>
+              )}
             <p className="break-words font-mono">{cluster.signature || cluster.cluster_id}</p>
-            <dl className="grid grid-cols-2 gap-3 rounded-lg border p-3">
+            <dl className="grid grid-cols-2 gap-x-3 gap-y-1 rounded-lg border p-2 text-xs">
               <div><dt>Anomaly score</dt><dd className="font-mono">{cluster.score.toFixed(2)}</dd></div>
               <div><dt>Gần nhất</dt><dd>{formatDateTime(cluster.last_seen)}</dd></div>
               <div><dt>Số log</dt><dd>{clusterLogCount(cluster).toLocaleString("vi-VN")}</dd></div>
               <div><dt>Số trace</dt><dd>{(cluster.trace_ids?.length ?? 0).toLocaleString("vi-VN")}</dd></div>
             </dl>
-            <div className="min-w-0">
-              <h3 className="mb-2 font-medium">Xu hướng anomaly score</h3>
+            <div className="flex min-w-0 flex-1 flex-col">
+              <h3 className="mb-1 font-medium">Xu hướng anomaly score</h3>
               {historyQuery?.isError && (
                 <div className="mb-2 flex flex-wrap items-center gap-2">
                   <p role="alert" className="text-sm text-destructive">
@@ -62,15 +73,20 @@ export function ClusterDetailSheet({ cluster, historyQuery, onClose, onRestoreFo
               )}
               {cluster.history?.length ? (
                 <Suspense fallback={<Skeleton className="h-40" />}>
-                  <HistoryChart points={cluster.history} />
+                  <HistoryChart points={cluster.history} fillHeight />
                 </Suspense>
               ) : !historyQuery?.isError && (!historyQuery || historyQuery.isPending || historyQuery.isFetching ? (
                 <p role="status" className="text-sm text-muted-foreground">Đang tải lịch sử…</p>
               ) : <p className="text-sm text-muted-foreground">Chưa có dữ liệu xu hướng trong khoảng thời gian này.</p>)}
             </div>
-            <Button asChild className="self-start">
-              <Link to={`/clusters/${encodeURIComponent(cluster.cluster_id)}`}>Xem chi tiết đầy đủ</Link>
-            </Button>
+            <div className="flex flex-wrap items-center gap-2">
+              {cluster.handling && cluster.incidentAvailable && (
+                <AssignmentActions clusterId={cluster.cluster_id} incident={cluster.handling} compact />
+              )}
+              <Button asChild size="sm" className="ms-auto">
+                <Link state={{ dashboardSearch: location.search }} to={`/clusters/${encodeURIComponent(cluster.cluster_id)}`}>Xem chi tiết đầy đủ</Link>
+              </Button>
+            </div>
           </>
         )}
       </SheetContent>

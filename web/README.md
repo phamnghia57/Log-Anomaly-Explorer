@@ -27,11 +27,13 @@ frontend (không có API route/BFF).
   top 10 cụm theo anomaly score, danh sách cụm dạng card (lọc theo status).
 - **Incident View** (`/clusters/:id`) — chi tiết cụm (score, signature, first/last seen), biểu đồ
   **xu hướng anomaly score theo thời gian** (khi cụm đã có ≥ 2 điểm lịch sử), toàn bộ log liên
-  quan (bảng ảo hoá, **phân trang** qua nút "Tải thêm log" — cụm hàng trăm log không tải hết một
-  lần, xem `GET /clusters/{id}` mục `logs_limit`/`logs_offset`/`logs_total`), click 1 dòng mở
+  quan (**10 log/trang**, tải theo lô 100 log qua `GET /clusters/{id}` với `logs_limit`/`logs_offset`.
+  Trong mỗi lô, log mới nhất hiện trước), click 1 dòng mở
   Dialog xem stack trace/metadata, danh sách trace — click 1 trace nhảy sang Search đã lọc sẵn,
   **hoặc bấm icon ↗ cạnh trace để mở thẳng distributed trace đó trên Jaeger** (xem mục
-  "Tracing / Jaeger" bên dưới), và panel **"Điều tra với AI Assistant"** theo đợt đang xem.
+  "Tracing / Jaeger" bên dưới), và nút **AI Assistant** ở góc dưới bên phải. Chat theo đợt đang xem.
+  Bấm dấu trừ hoặc Esc trong chat để thu nhỏ. Bấm ID hoặc tên tệp để xem và sao chép giá trị đầy đủ.
+  Mốc giờ có múi giờ xác định hiển thị theo giờ trình duyệt. **Xem bản gốc** để đối chiếu câu trả lời AI.
   Đợt đã đóng và mục **Lịch sử hội thoại của cụm** chỉ để đọc. Khi đổi đợt, tin nháp và
   câu trả lời đang nhận vẫn thuộc đợt ban đầu.
 - **Search log** (`/search`) — lọc theo `service`, `trace_id`, từ khoá, thời gian; đồng bộ 2 chiều

@@ -3,6 +3,7 @@ import { AppSidebar } from "./AppSidebar";
 import { SidebarInset, SidebarProvider, SidebarTrigger } from "@/components/ui/sidebar";
 import { Separator } from "@/components/ui/separator";
 import { AdminMenu } from "@/components/auth/AdminMenu";
+import { AssignmentBell } from "./AssignmentBell";
 import { ThemeMenu } from "./ThemeMenu";
 
 export function AppShell({ title, children, pageScroll = false }: {
@@ -18,7 +19,8 @@ export function AppShell({ title, children, pageScroll = false }: {
           <SidebarTrigger className="-ml-1" />
           <Separator orientation="vertical" className="mr-2 h-4" />
           <h1 className="min-w-0 truncate text-sm font-medium text-foreground">{title}</h1>
-          <div className="ml-auto flex shrink-0 items-center gap-2">
+          <div className="ml-auto flex shrink-0 items-center gap-1.5 sm:gap-2">
+            <AssignmentBell />
             <ThemeMenu />
             <AdminMenu />
           </div>

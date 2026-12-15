@@ -1,4 +1,4 @@
-import { expect, test } from "@playwright/test";
+import { expect, test } from "./mock-session-test";
 
 test.beforeEach(async ({ page }) => {
   await page.route("**/auth/refresh", (route) => route.fulfill({ status: 401, json: { detail: "Unauthorized" } }));

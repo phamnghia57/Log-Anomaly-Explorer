@@ -4,6 +4,7 @@ export type ClusterView = "card" | "table" | "heatmap" | "radar";
 
 export type DashboardCluster = ClusterRecord & {
   history?: readonly ClusterHistoryPoint[];
+  incidentAvailable?: boolean;
   handling?: IncidentHandling | null;
 };
 

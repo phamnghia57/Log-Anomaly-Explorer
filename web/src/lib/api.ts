@@ -54,15 +54,29 @@ export interface StructuredLog {
 export type ClusterStatus = "normal" | "anomalous" | "alerted";
 export type IncidentDisposition = "confirmed_incident" | "false_positive";
 
+export interface AssignmentEvent {
+  action: "assign" | "reassign" | "unassign" | "acknowledge";
+  actor: string;
+  from_user: string | null;
+  to_user: string | null;
+  at: string;
+  reason: string | null;
+}
+
 export interface IncidentEpisode {
+  assignment_history?: AssignmentEvent[];
   episode_id: string;
   episode?: number;
   status: "open" | "acknowledged" | "resolved";
   window_from: string;
   window_to: string;
   detected_at?: string;
-  acknowledged_at?: string;
-  acknowledged_by?: string;
+  revision?: number;
+  assigned_to?: string | null;
+  assigned_by?: string | null;
+  assigned_at?: string | null;
+  acknowledged_at?: string | null;
+  acknowledged_by?: string | null;
   resolved_at?: string;
   resolved_by?: string;
   disposition?: IncidentDisposition;
@@ -85,10 +99,14 @@ export interface EpisodeEvidence {
   truncated: boolean;
 }
 
-export type IncidentAction =
-  | { episode_id: string; action: "acknowledge" }
-  | { episode_id: string; action: "resolve"; disposition: IncidentDisposition; note: string;
-      window_from: string; window_to: string };
+export type IncidentAction = { episode_id: string } & (
+  | { action: "assign"; assigned_to: string; expected_revision: number }
+  | { action: "reassign"; assigned_to: string; reason: string; expected_revision: number }
+  | { action: "unassign"; reason: string; expected_revision: number }
+  | { action: "acknowledge"; expected_revision?: number }
+  | { action: "resolve"; expected_revision?: number; disposition: IncidentDisposition; note: string;
+      window_from: string; window_to: string }
+);
 
 // ClusterRecord - docs/architect/contracts/cluster-record.schema.json
 // (+ "logs" duoc query-api dien them o GET /clusters/{id}, xem api-contract.md)
@@ -112,11 +130,17 @@ export interface ClusterRecord {
 export type TriageMode = "needs_attention" | "resolved" | "all";
 export type TriageSortField = "last_seen" | "score" | "logs";
 export type TriageSort = { field: TriageSortField; direction: "asc" | "desc" };
-export type IncidentHandling = Pick<IncidentEpisode, "episode_id" | "status"> & { resolved_at: string | null };
+export type IncidentHandling = Pick<IncidentEpisode,
+  "episode_id" | "status" | "revision" | "assigned_to" | "assigned_by" | "assigned_at" |
+  "acknowledged_by" | "acknowledged_at" | "resolved_by"> & { resolved_at?: string | null };
+
+export type WorkFilter = "all" | "unassigned" | "pending" | "in_progress" | "mine" | "pending_mine";
 
 export interface TriageParams {
   since: string;
   mode: TriageMode;
+  work?: WorkFilter;
+  assignee?: string;
   status?: ClusterStatus;
   service?: string;
   sort?: TriageSort;
@@ -130,6 +154,8 @@ export interface TriagePage {
   detection_counts: Partial<Record<ClusterStatus, number>>;
   service_counts: Record<string, number>;
   incident_available: boolean;
+  mode_counts?: Partial<Record<TriageMode, number>>;
+  work_counts?: Partial<Record<WorkFilter, number>>;
 }
 
 export const loginAdmin = loginSession;
@@ -287,9 +313,37 @@ export function listClusters(params: { status?: ClusterStatus | ""; since?: stri
   }, signal);
 }
 
+export interface AssignmentNotification {
+  cluster_id: string;
+  episode_id: string;
+  episode: number;
+  revision: number;
+  service: string;
+  signature: string;
+  assigned_by: string;
+  assigned_at: string;
+}
+
+export const NOTIFICATION_PAGE_SIZE = 8;
+
+export async function listAssignmentNotifications(offset: number, signal?: AbortSignal) {
+  const result = await queryJson<{ total: number; items: AssignmentNotification[] }>(
+    "/clusters/triage/notifications", { limit: String(NOTIFICATION_PAGE_SIZE), offset: String(offset) }, signal,
+  );
+  if (!Number.isSafeInteger(result?.total) || result.total < 0 || !Array.isArray(result.items)) {
+    throw new ApiError("Không đọc được danh sách thông báo.", 502);
+  }
+  return result;
+}
+
+export function listAssignees(signal?: AbortSignal) {
+  return queryJson<{ viewer: string; usernames: string[] }>("/clusters/triage/assignees", undefined, signal);
+}
+
 export function listClusterTriage(params: TriageParams, signal?: AbortSignal) {
   return queryJson<TriagePage>("/clusters/triage", {
     since: params.since, mode: params.mode, status: params.status, service: params.service,
+    work: params.work, assignee: params.assignee,
     sort: params.sort?.field, direction: params.sort?.direction,
     limit: String(params.limit), offset: String(params.offset),
   }, signal);

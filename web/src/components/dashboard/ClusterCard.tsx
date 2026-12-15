@@ -1,5 +1,6 @@
 import { lazy, Suspense } from "react";
 import { formatRelative } from "@/lib/format";
+import { HandlingBadge } from "@/components/incident/HandlingBadge";
 import { ClusterStatusBadge } from "@/components/StatusBadge";
 import { Card, CardContent, CardHeader } from "@/components/ui/card";
 import { GitBranch } from "lucide-react";
@@ -34,6 +35,7 @@ export function ClusterCard({ cluster: c, onSelect }: { cluster: DashboardCluste
           </span>
         </CardHeader>
         <CardContent className="space-y-3 px-4">
+          <HandlingBadge incident={c.handling} available={c.incidentAvailable} showTime />
           {/* Khoi "pattern": signature da chuan hoa (normalize_message trong
               clustering/src/clustering.py) trong boi canh ro rang hon, kem
               so log cua chinh pattern nay - giong cach cac tool log/APM

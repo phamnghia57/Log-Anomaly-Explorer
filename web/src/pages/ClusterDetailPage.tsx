@@ -1,6 +1,7 @@
-import { Suspense, lazy, useState } from "react";
-import { Link, useNavigate, useParams } from "react-router-dom";
+import { Suspense, lazy, useEffect, useState } from "react";
+import { Link, useLocation, useNavigate, useParams } from "react-router-dom";
 import { useCluster, useClusterHistory } from "@/lib/queries";
+import { ownership } from "@/lib/incident-ownership";
 import { formatDateTime } from "@/lib/format";
 import { getJaegerTraceUrl, type IncidentEpisode } from "@/lib/api";
 import { AppShell } from "@/components/layout/AppShell";
@@ -8,7 +9,7 @@ import { readAutoRefresh } from "@/components/dashboard/auto-refresh";
 import { clusterLogCount } from "@/components/dashboard/cluster-views/types";
 import { ClusterStatusBadge } from "@/components/StatusBadge";
 import { CopyValue } from "@/components/CopyValue";
-import { LogTable } from "@/components/LogTable";
+import { ClusterLogs } from "@/components/incident/ClusterLogs";
 import { IncidentActions } from "@/components/incident/IncidentActions";
 import { IncidentEpisodes } from "@/components/incident/IncidentEpisodes";
 import { IncidentEvidence } from "@/components/incident/IncidentEvidence";
@@ -20,15 +21,6 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { ArrowLeft, ExternalLink, GitBranch } from "lucide-react";
 
 const TRACE_PREVIEW_COUNT = 40;
-// Khop mac dinh `logs_limit` cua GET /clusters/{id} (api-contract.md).
-const LOGS_PAGE_SIZE = 100;
-// Tran `logs_limit` cua API - xin qua muc nay API tra 422, nen phai chan o day.
-const LOGS_MAX = 1000;
-const INCIDENT_STATUS_LABELS: Record<IncidentEpisode["status"], string> = {
-  open: "Chưa tiếp nhận",
-  acknowledged: "Đã tiếp nhận",
-  resolved: "Đã đóng",
-};
 
 // Tach rieng chunk ECharts, cung ly do voi AnomalyScoreChart o DashboardPage.
 const ClusterScoreHistoryChart = lazy(() =>
@@ -46,25 +38,27 @@ const AssistantPanel = lazy(() =>
 export function ClusterDetailPage() {
   const { id } = useParams<{ id: string }>();
   const navigate = useNavigate();
+  const { state, key: locationKey } = useLocation();
+  const dashboardSearch = typeof state?.dashboardSearch === "string" ? state.dashboardSearch : "";
   const [showAllTraces, setShowAllTraces] = useState(false);
-  const [selection, setSelection] = useState<{ clusterId: string; episode: IncidentEpisode }>();
-  const archived = selection?.clusterId === id ? selection?.episode : undefined;
+  const [selection, setSelection] = useState<{ locationKey: string; episode: IncidentEpisode }>();
+  const archived = selection?.locationKey === locationKey ? selection.episode : undefined;
+  // A bell link can target this same cluster while an older episode is selected.
+  useEffect(() => {
+    if (state?.assignmentEpisodeId) window.scrollTo(0, 0);
+  }, [locationKey, state]);
 
   // Dung chung lua chon tu lam moi voi Dashboard (ke ca "Tat").
   const [autoRefreshMs] = useState(readAutoRefresh);
 
-  const { data, isLoading, isError, error, fetchNextPage, refetch, hasNextPage, isFetchingNextPage, isFetchNextPageError } =
-    useCluster(id, LOGS_PAGE_SIZE, LOGS_MAX, autoRefreshMs);
-  const cluster = data?.pages[0];
-  const logs = data?.pages.flatMap((page) => page.logs ?? []) ?? [];
-  const logsLoaded = (data?.pages.length ?? 0) * LOGS_PAGE_SIZE;
+  const { data: cluster, isLoading, isError, error } = useCluster(id, { refetchIntervalMs: autoRefreshMs });
   const { data: history } = useClusterHistory(id, autoRefreshMs);
 
   return (
     <AppShell title="Incident View" pageScroll>
-      <div className="space-y-6">
+      <div className="space-y-6 pb-16">
         <Button variant="ghost" size="sm" asChild className="-ml-2 gap-1.5">
-          <Link to="/">
+          <Link to={{ pathname: "/", search: dashboardSearch }}>
             <ArrowLeft className="h-4 w-4" />
             Về danh sách cụm
           </Link>
@@ -83,9 +77,14 @@ export function ClusterDetailPage() {
           </div>
         )}
 
+        {!archived && cluster?.incident && state?.assignmentEpisodeId && state.assignmentEpisodeId !== cluster.incident.episode_id && (
+          <p role="status" className="text-sm text-muted-foreground">
+            Đợt được thông báo đã kết thúc. Bạn đang xem đợt hiện tại của cụm.
+          </p>
+        )}
         {cluster && <IncidentEpisodes key={cluster.cluster_id} clusterId={cluster.cluster_id}
           current={cluster.incident ?? null} selected={archived} refreshMs={autoRefreshMs}
-          onSelect={(episode) => setSelection(episode ? { clusterId: cluster.cluster_id, episode } : undefined)} />}
+          onSelect={(episode) => setSelection(episode ? { locationKey, episode } : undefined)} />}
 
         {cluster && archived && (
           <>
@@ -113,8 +112,9 @@ export function ClusterDetailPage() {
                   <div className="flex items-center gap-2">
                     <dt className="text-muted-foreground">Xử lý</dt>
                     <dd>
-                      <Badge variant="secondary" role="status" aria-label="Trạng thái xử lý">
-                        {cluster.incident ? INCIDENT_STATUS_LABELS[cluster.incident.status] : "Chưa khả dụng"}
+                      <Badge variant="secondary" role="status" aria-label="Trạng thái xử lý"
+                        className={cluster.incident ? ownership(cluster.incident).badge : undefined}>
+                        {cluster.incident ? ownership(cluster.incident).label : "Chưa khả dụng"}
                       </Badge>
                     </dd>
                   </div>
@@ -213,45 +213,10 @@ export function ClusterDetailPage() {
               </div>
             )}
 
-            <section>
-              <h2 className="mb-3 text-sm font-semibold text-muted-foreground">
-                Log trong cụm
-                {cluster.logs_total !== undefined && (
-                  <span className="ml-1 font-normal">
-                    ({logs.length}/{cluster.logs_total})
-                  </span>
-                )}
-              </h2>
-              <LogTable
-                logs={logs}
-                pageScroll
-                onTraceClick={(traceId) => navigate(`/search?trace_id=${encodeURIComponent(traceId)}`)}
-              />
-
-              {cluster.logs_total !== undefined && cluster.logs_total > logsLoaded && (
-                <div className="mt-3 flex justify-center">
-                  {hasNextPage ? (
-                    <Button
-                      variant="outline"
-                      size="sm"
-                      disabled={isFetchingNextPage}
-                      onClick={() => void (isFetchNextPageError ? refetch() : fetchNextPage())}
-                    >
-                      {isFetchingNextPage ? "Đang tải…" : isFetchNextPageError ? "Thử tải lại" : `Tải thêm ${Math.min(LOGS_PAGE_SIZE, cluster.logs_total - logsLoaded)} log`}
-                    </Button>
-                  ) : (
-                    <p className="text-xs text-muted-foreground">
-                      Đã tải tối đa {LOGS_MAX} log — lọc tiếp bằng trang Search nếu cần xem phần
-                      còn lại.
-                    </p>
-                  )}
-                </div>
-              )}
-            </section>
-
+            <ClusterLogs key={cluster.cluster_id} cluster={cluster} refreshMs={autoRefreshMs} />
           </>
         )}
-        {cluster && <Suspense fallback={<Skeleton className="h-[28rem]" />}>
+        {cluster && <Suspense fallback={null}>
           <AssistantPanel key={cluster.cluster_id} clusterId={cluster.cluster_id}
             episode={archived ?? cluster.incident ?? undefined} archived={Boolean(archived)} />
         </Suspense>}

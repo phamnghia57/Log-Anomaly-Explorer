@@ -83,6 +83,7 @@ test("switches between the current and closed episodes without mixing actions or
   await expect(timeline.getByText("Sự cố thật")).toBeVisible();
   await expect(timeline.getByText("Original failure")).toBeVisible();
   await expect(page.getByRole("button", { name: "Đóng sự cố", exact: true })).toHaveCount(0);
+  await page.getByRole("button", { name: "Mở AI Assistant" }).click();
   const assistant = page.getByRole("region", { name: "Điều tra với AI Assistant" });
   await expect(assistant.getByText(/Hội thoại theo đợt #1/)).toBeVisible();
   await expect(assistant.getByText("Đợt đã đóng · Chỉ đọc")).toBeVisible();

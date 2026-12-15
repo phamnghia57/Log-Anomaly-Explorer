@@ -1,4 +1,4 @@
-import { expect, test } from "@playwright/test";
+import { expect, test } from "../mock-session-test";
 
 test.use({ timezoneId: "America/New_York" });
 

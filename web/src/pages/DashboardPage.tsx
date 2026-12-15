@@ -1,6 +1,6 @@
 import { Suspense, lazy, useEffect, useMemo, useRef, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
-import type { ClusterStatus } from "@/lib/api";
+import { useSearchParams } from "react-router-dom";
 import { CLUSTER_TRIAGE_QUERY_KEY, useClusteringHeartbeat, useClusters } from "@/lib/queries";
 import { AppShell } from "@/components/layout/AppShell";
 import { StatCards } from "@/components/dashboard/StatCards";
@@ -10,7 +10,7 @@ import { readAutoRefresh, saveAutoRefresh } from "@/components/dashboard/auto-re
 import { useClusterTriage } from "@/components/dashboard/cluster-views/use-cluster-triage";
 import { useClusterView } from "@/components/dashboard/cluster-views/use-cluster-view";
 import {
-  TimeRangeControl, sinceFromRange, type TimeRangeKey,
+  TIME_RANGES, TimeRangeControl, sinceFromRange, type TimeRangeKey,
 } from "@/components/dashboard/TimeRangeControl";
 import { Skeleton } from "@/components/ui/skeleton";
 
@@ -21,9 +21,20 @@ const AnomalyScoreChart = lazy(() =>
 );
 
 export function DashboardPage() {
-  const [status, setStatus] = useState<ClusterStatus | "all">("all");
-  const [service, setService] = useState<string | "all">("all");
-  const [range, setRange] = useState<TimeRangeKey>("24h");
+  const [params, setParams] = useSearchParams();
+  const requested = params.get("status");
+  const status = requested === "normal" || requested === "anomalous" || requested === "alerted" ? requested : "all";
+  const service = params.get("service") || "all";
+  const requestedRange = params.get("range");
+  const range = requestedRange && Object.hasOwn(TIME_RANGES, requestedRange) ? requestedRange as TimeRangeKey : "24h";
+
+  function setFilter(key: string, value: string) {
+    const next = new URLSearchParams(params);
+    if (value === "all") next.delete(key);
+    else next.set(key, value);
+    setParams(next, { preventScrollReset: true });
+  }
+
   const [autoRefreshMs, setAutoRefreshMs] = useState(readAutoRefresh);
   const { view, selectView } = useClusterView();
   const queryClient = useQueryClient();
@@ -34,9 +45,8 @@ export function DashboardPage() {
   // bao giai refetch vo han, UI ket o loading mai (da gap that, xem commit
   // nay). useMemo khoa `since` lai, chi tinh lai khi NGUOI DUNG doi `range`.
   const since = useMemo(() => sinceFromRange(range), [range]);
-  const { data, dataUpdatedAt, isLoading, isFetching, isError, error, refetch } = useClusters(since, autoRefreshMs);
-  const tableActive = view === "table";
-  const triage = useClusterTriage({ since, status, service, enabled: tableActive, autoRefreshMs });
+  const { data, isLoading, isFetching, isError, error, refetch } = useClusters(since, autoRefreshMs);
+  const triage = useClusterTriage({ since, status, service, view, autoRefreshMs });
   const { data: lastProcessedAt } = useClusteringHeartbeat(autoRefreshMs === false || !data ? false : 5_000);
   const seenHeartbeat = useRef<string | null | undefined>(undefined);
   useEffect(() => {
@@ -65,7 +75,7 @@ export function DashboardPage() {
           <h2 className="text-sm font-semibold text-muted-foreground">Tổng quan</h2>
           <TimeRangeControl
             range={range}
-            onRangeChange={setRange}
+            onRangeChange={(value) => setFilter("range", value)}
             autoRefreshMs={autoRefreshMs}
             onAutoRefreshChange={(ms) => {
               setAutoRefreshMs(ms);
@@ -75,7 +85,7 @@ export function DashboardPage() {
               void refetch();
               void queryClient.invalidateQueries({ queryKey: CLUSTER_TRIAGE_QUERY_KEY });
             }}
-            isFetching={isFetching || (tableActive && triage.isFetching)}
+            isFetching={isFetching || triage.isFetching}
           />
         </div>
 
@@ -108,9 +118,9 @@ export function DashboardPage() {
 
         <ClusterViewsSection
           view={view} selectView={selectView} triage={triage}
-          facets={facets} status={status} service={service}
-          onStatusChange={setStatus} onServiceChange={setService}
-          since={since} listUpdatedAt={dataUpdatedAt} isLoading={isLoading}
+          status={status} service={service}
+          onStatusChange={(value) => setFilter("status", value)} onServiceChange={(value) => setFilter("service", value)}
+          since={since}
         />
       </div>
     </AppShell>

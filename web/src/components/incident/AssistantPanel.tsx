@@ -1,6 +1,6 @@
-import { useEffect, useRef, useState } from "react";
-import Markdown from "react-markdown";
-import { Bot, Loader2, Search, Send, Square, User } from "lucide-react";
+import { useLayoutEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
+import { Bot, History, Loader2, Minus, Search, Send, Square } from "lucide-react";
 import type { AssistantMessage, IncidentEpisode } from "@/lib/api";
 import { ApiError } from "@/lib/api-base";
 import { formatDateTime } from "@/lib/format";
@@ -8,6 +8,7 @@ import { useAssistantConversation } from "@/lib/queries";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Skeleton } from "@/components/ui/skeleton";
+import { AssistantAnswer, ReferenceChip } from "./AssistantAnswer";
 import { useAssistantThreads } from "./use-assistant-threads";
 
 const TOOL_LABELS: Record<string, string> = {
@@ -18,60 +19,48 @@ const TOOL_LABELS: Record<string, string> = {
 };
 const FOLLOW_DISTANCE = 80;
 
-function assistantLink(url: string): string | undefined {
-  try {
-    const link = new URL(url);
-    if (link.protocol === "http:" || link.protocol === "https:") return link.href;
-  } catch {
-    return undefined;
-  }
-}
-
-function MessageBubble({ message, isStreaming = false }: { message: AssistantMessage; isStreaming?: boolean }) {
-  // role=tool: ket qua AI tu tra cuu (xem query-api/src/assistant/tools.py) -
-  // hien dong trang thai ngan, khong phai bubble chat.
+function MessageBubble({ message, episode, isStreaming = false }: {
+  message: AssistantMessage; episode?: IncidentEpisode; isStreaming?: boolean;
+}) {
   if (message.role === "tool") {
+    const label = TOOL_LABELS[message.name ?? ""] ?? "Đang tra cứu…";
     return (
       <div className="flex items-center gap-2 py-1 text-xs text-muted-foreground">
-        <Search className="h-3 w-3 shrink-0" />
-        {TOOL_LABELS[message.name ?? ""] ?? `Đang tra cứu (${message.name})…`}
+        <Search className="size-3 shrink-0" />
+        {isStreaming ? label : label.replace(/^Đang /, "Đã ").replace(/…$/, "")}
       </div>
     );
   }
-
-  // assistant message chi co tool_calls, khong co content: da hien qua dong
-  // "tool" ngay sau no, khong can render bubble rong.
   if (!message.content) return null;
 
   const isUser = message.role === "user";
   const createdAt = message.created_at;
-  const hasTimestamp = typeof createdAt === "string" && Number.isFinite(Date.parse(createdAt));
   return (
-    <div className={`flex gap-2 py-1.5 ${isUser ? "flex-row-reverse" : ""}`}>
-      <div className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-muted">
-        {isUser ? <User className="h-3.5 w-3.5" /> : <Bot className="h-3.5 w-3.5" />}
+    <div className={isUser ? "ml-auto w-fit max-w-[90%]" : "min-w-0"}>
+      <div className={`text-sm leading-relaxed wrap-anywhere ${
+        isUser ? "rounded-2xl rounded-br-sm bg-primary px-3 py-2 whitespace-pre-wrap text-primary-foreground" : ""
+      }`}>
+        {isUser ? message.content : <AssistantAnswer content={message.content} episode={episode} />}
       </div>
-      <div className="min-w-0 max-w-[85%]">
-        <div
-          className={`rounded-lg px-3 py-2 text-sm [overflow-wrap:anywhere] ${
-            isUser ? "bg-primary text-primary-foreground whitespace-pre-wrap" : "bg-muted"
-          }`}
-        >
-          {isUser ? message.content : (
-            <div className="space-y-2 [&_a]:underline [&_blockquote]:border-l-2 [&_blockquote]:pl-3 [&_code]:font-mono [&_ol]:list-decimal [&_ol]:pl-5 [&_pre]:rounded-md [&_pre]:bg-background [&_pre]:p-3 [&_pre]:whitespace-pre-wrap [&_ul]:list-disc [&_ul]:pl-5">
-              <Markdown skipHtml disallowedElements={["img"]} urlTransform={assistantLink}>
-                {message.content}
-              </Markdown>
-            </div>
-          )}
-        </div>
-        {!isStreaming && (
-          <p className={`mt-1 px-1 text-xs tabular-nums text-muted-foreground ${isUser ? "text-right" : ""}`}>
-            {hasTimestamp ? <time dateTime={createdAt}>{formatDateTime(createdAt)}</time> : "Không rõ thời điểm"}
-          </p>
-        )}
-      </div>
+      {!isStreaming && (
+        <p className={`mt-1 text-xs text-muted-foreground tabular-nums ${isUser ? "text-right" : ""}`}>
+          {createdAt && Number.isFinite(Date.parse(createdAt))
+            ? <time dateTime={createdAt}>{formatDateTime(createdAt)}</time> : "Không rõ thời điểm"}
+        </p>
+      )}
     </div>
+  );
+}
+
+function EpisodeWindow({ episode }: { episode: IncidentEpisode }) {
+  const start = formatDateTime(episode.window_from);
+  const end = formatDateTime(episode.window_to);
+  return (
+    <p className="text-xs text-muted-foreground tabular-nums">
+      <time dateTime={episode.window_from}>{start}</time>
+      {" – "}<time dateTime={episode.window_to}>{start.slice(0, 10) === end.slice(0, 10) ? end.slice(11) : end}</time>
+      {" · Giờ địa phương"}
+    </p>
   );
 }
 
@@ -83,98 +72,118 @@ export function AssistantPanel({ clusterId, episode, archived = false }: {
   const [mode, setMode] = useState({ episodeId, legacy: false });
   if (mode.episodeId !== episodeId) setMode({ episodeId, legacy: false });
   const legacy = mode.episodeId === episodeId && mode.legacy;
-  const timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone;
+  const [view, setView] = useState<"initial" | "open" | "minimized">("initial");
+  const open = view === "open";
+  const launcher = useRef<HTMLButtonElement>(null);
+  const panel = useRef<HTMLElement>(null);
+  const minimize = () => setView("minimized");
+  useLayoutEffect(() => {
+    if (view === "open") panel.current?.focus({ preventScroll: true });
+    if (view === "minimized") launcher.current?.focus({ preventScroll: true });
+  }, [view]);
 
-  return (
-    <section aria-labelledby="assistant-heading" className="flex min-w-0 flex-col rounded-xl border bg-card">
-      <div className="space-y-2 border-b px-4 py-2.5">
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <h2 id="assistant-heading" className="flex items-center gap-1.5 text-sm font-semibold text-muted-foreground">
-            <Bot className="h-4 w-4 shrink-0" />
-            Điều tra với AI Assistant
-          </h2>
-          <Button type="button" variant="outline" size="sm" onClick={() => setMode({ episodeId, legacy: !legacy })}>
-            {legacy ? "Về hội thoại theo đợt" : "Lịch sử hội thoại của cụm"}
-          </Button>
+  // Keep the active thread mounted when minimized so reading position and streams survive.
+  return createPortal(<>
+    {!open && (
+      <Button ref={launcher} type="button" size="icon" title="Mở AI Assistant" aria-label="Mở AI Assistant"
+        className="fixed right-4 bottom-4 z-30 size-12 rounded-full border border-border shadow-lg sm:right-6 sm:bottom-6"
+        onClick={() => setView("open")}>
+        <Bot className="size-6" />
+        {threads.get(episodeId).turn && <Loader2 className="absolute -top-1 -right-1 animate-spin rounded-full bg-card text-foreground" />}
+      </Button>
+    )}
+    {view !== "initial" && (
+      <section ref={panel} aria-labelledby="assistant-heading" tabIndex={-1}
+        onKeyDown={(event) => { if (event.key === "Escape" && !event.defaultPrevented) minimize(); }}
+        className={`fixed right-2 bottom-2 z-30 h-[min(42rem,calc(100dvh-1rem))] w-[min(30rem,calc(100vw-1rem))] flex-col overflow-hidden rounded-2xl border bg-card text-card-foreground shadow-2xl outline-none sm:right-6 sm:bottom-6 sm:max-h-[calc(100dvh-3rem)] ${open ? "flex" : "hidden"}`}>
+        <div className="shrink-0 space-y-2 border-b bg-muted/30 px-4 py-3">
+          <div className="flex items-center gap-1.5">
+            <h2 id="assistant-heading" className="mr-auto flex items-center gap-2 text-sm font-semibold">
+              <span className="grid size-8 shrink-0 place-items-center rounded-xl bg-primary text-primary-foreground"><Bot className="size-5" /></span>
+              <span><span className="sr-only">Điều tra với </span>AI Assistant</span>
+            </h2>
+            <Button type="button" variant="ghost" size="sm" aria-pressed={legacy}
+              aria-label={legacy ? "Về hội thoại theo đợt" : "Lịch sử hội thoại của cụm"}
+              onClick={() => setMode({ episodeId, legacy: !legacy })}>
+              <History />{legacy ? "Quay lại" : "Lịch sử cụm"}
+            </Button>
+            <Button type="button" variant="ghost" size="icon" aria-label="Thu nhỏ AI Assistant" onClick={minimize}>
+              <Minus />
+            </Button>
+          </div>
+          {legacy ? <p className="text-xs text-muted-foreground">Hội thoại của cụm · Chỉ đọc</p>
+            : episode && (
+              <div className="space-y-1.5 text-xs">
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <span className="font-medium">Hội thoại theo đợt{episode.episode !== undefined ? ` #${episode.episode}` : ""}</span>
+                  <ReferenceChip value={episode.episode_id} label="ID đợt" />
+                  {(archived || episode.status === "resolved") && (
+                    <span className="rounded-full bg-muted px-2 py-0.5 text-muted-foreground">Đợt đã đóng · Chỉ đọc</span>
+                  )}
+                </div>
+                <EpisodeWindow episode={episode} />
+              </div>
+            )}
         </div>
-        {legacy ? <p className="text-xs text-muted-foreground">Hội thoại của cụm · Chỉ đọc</p>
-          : episode && (
-            <div className="space-y-1 text-xs text-muted-foreground">
-              <p>Hội thoại theo đợt{episode.episode !== undefined ? ` #${episode.episode}` : ""} ·{" "}
-                <span className="break-all font-mono">{episode.episode_id}</span></p>
-              <p>Đợt đang xem bắt đầu lúc <time dateTime={episode.window_from}>{formatDateTime(episode.window_from)}</time>
-                {" "}đến <time dateTime={episode.window_to}>{formatDateTime(episode.window_to)}</time>
-                {timeZone && ` (${timeZone})`}
-              </p>
-              {(archived || episode.status === "resolved") && <p>Đợt đã đóng · Chỉ đọc</p>}
-            </div>
-          )}
-      </div>
-      {legacy || episode ? (
-        <AssistantThread key={legacy ? "cluster" : `episode:${episodeId}`} clusterId={clusterId}
-          episodeId={legacy ? undefined : episodeId} threads={threads}
-          readOnly={legacy || archived || episode?.status === "resolved"} />
-      ) : (
-        <p role="status" className="p-4 text-sm text-muted-foreground">
-          Chưa xác định được đợt hiện tại. Bạn có thể đọc lịch sử hội thoại của cụm.
-        </p>
-      )}
-    </section>
-  );
+        {legacy || episode ? (
+          <AssistantThread key={legacy ? "cluster" : `episode:${episodeId}`} clusterId={clusterId}
+            episode={legacy ? undefined : episode} threads={threads} open={open}
+            readOnly={legacy || archived || episode?.status === "resolved"} />
+        ) : (
+          <p role="status" className="p-4 text-sm text-muted-foreground">
+            Chưa xác định được đợt hiện tại. Bạn có thể đọc lịch sử hội thoại của cụm.
+          </p>
+        )}
+      </section>
+    )}
+  </>, document.body);
 }
 
-function AssistantThread({ clusterId, episodeId, threads, readOnly }: {
+function AssistantThread({ clusterId, episode, threads, readOnly, open }: {
   clusterId: string;
-  episodeId?: string;
+  episode?: IncidentEpisode;
   threads: ReturnType<typeof useAssistantThreads>;
   readOnly: boolean;
+  open: boolean;
 }) {
+  const episodeId = episode?.episode_id;
   const { data, isLoading, isError, isFetching, refetch } = useAssistantConversation(clusterId, episodeId);
   const { draft, turn, error } = threads.get(episodeId);
-  const bottomRef = useRef<HTMLDivElement>(null);
-  const followFromScrollY = useRef<number | null>(null);
+  const listRef = useRef<HTMLDivElement>(null);
+  const followTop = useRef<number | null>(null);
   const messages = data?.messages ?? [];
   const conflict = error instanceof ApiError && error.status === 409;
   const pending = Boolean(turn);
   const composerDisabled = pending || isLoading || isError || conflict;
 
-  useEffect(() => {
-    const updateFollowLatest = () => {
-      const bottom = bottomRef.current?.getBoundingClientRect().bottom;
-      followFromScrollY.current = bottom !== undefined && bottom <= window.innerHeight + FOLLOW_DISTANCE
-        ? window.scrollY
-        : null;
-    };
-    window.addEventListener("scroll", updateFollowLatest, { passive: true });
-    return () => window.removeEventListener("scroll", updateFollowLatest);
-  }, []);
-
-  useEffect(() => {
-    const bottom = bottomRef.current;
-    const previousScrollY = followFromScrollY.current;
-    if (!bottom || previousScrollY === null) return;
-
-    // The page may already have moved even if its scroll event is still pending.
-    if (window.scrollY < previousScrollY - FOLLOW_DISTANCE
-      && bottom.getBoundingClientRect().bottom > window.innerHeight + FOLLOW_DISTANCE) {
-      followFromScrollY.current = null;
+  useLayoutEffect(() => {
+    const list = listRef.current;
+    if (!open || !list || followTop.current === null) return;
+    // Native scrolling can precede the scroll event during a streamed reply.
+    if (list.scrollTop < followTop.current - FOLLOW_DISTANCE) {
+      followTop.current = null;
       return;
     }
-
-    bottom.scrollIntoView({ block: "end" });
-    followFromScrollY.current = window.scrollY;
-  }, [messages.length, pending, turn?.text]);
+    list.scrollTop = list.scrollHeight;
+    followTop.current = list.scrollTop;
+  }, [open, messages.length, pending, turn?.text]);
 
   const handleSend = () => {
     const text = draft.trim();
     if (!text || !episodeId || readOnly || composerDisabled) return;
-    followFromScrollY.current = window.scrollY;
+    followTop.current = listRef.current?.scrollTop ?? 0;
     void threads.send(episodeId, text);
   };
 
   return (
-    <div ref={bottomRef} className="min-w-0">
-      <div className="min-w-0 px-4">
+    <div className="flex min-h-0 flex-1 flex-col">
+      <div ref={listRef} role="log" aria-label="Tin nhắn" tabIndex={0}
+        className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 focus-visible:ring-1 focus-visible:ring-inset"
+        onScroll={({ currentTarget: list }) => {
+          if (!open) return;
+          followTop.current = list.scrollHeight - list.scrollTop - list.clientHeight <= FOLLOW_DISTANCE
+            ? list.scrollTop : null;
+        }}>
         {isLoading && <Skeleton className="my-3 h-16" />}
 
         {isError && (
@@ -191,24 +200,26 @@ function AssistantThread({ clusterId, episodeId, threads, readOnly }: {
           </p>
         )}
 
-        <div className="py-2">
+        <div className="space-y-4 py-4">
           {messages.map((message, index) => (
             // Hoi thoai khong co id rieng tung message (xem contract) - dung
             // index la hop ly vi danh sach chi them vao cuoi, khong sap xep lai.
-            <MessageBubble key={index} message={message} />
+            <MessageBubble key={index} message={message} episode={episode} />
           ))}
         </div>
 
         {turn && (
-          <>
+          <div className="space-y-3">
+            <MessageBubble isStreaming message={{ role: "user", content: turn.question, created_at: "" }} />
+
             {turn.tool && (
               <MessageBubble
-                message={{ role: "tool", content: null, created_at: "", name: turn.tool }}
+                isStreaming message={{ role: "tool", content: null, created_at: "", name: turn.tool }}
               />
             )}
             {turn.text && (
               <MessageBubble
-                isStreaming
+                isStreaming episode={episode}
                 message={{ role: "assistant", content: turn.text, created_at: "" }}
               />
             )}
@@ -225,7 +236,7 @@ function AssistantThread({ clusterId, episodeId, threads, readOnly }: {
                 Dừng
               </Button>
             </div>
-          </>
+          </div>
         )}
 
         {error && (
@@ -239,9 +250,9 @@ function AssistantThread({ clusterId, episodeId, threads, readOnly }: {
 
       </div>
 
-      {!readOnly && episodeId && <div className="flex items-center gap-2 border-t p-3">
+      {!readOnly && episodeId && <div className="flex shrink-0 items-center gap-2 border-t p-3">
         <Input
-          className="min-w-0 flex-1"
+          aria-label="Câu hỏi cho AI Assistant" className="min-w-0 flex-1"
           value={draft}
           onChange={(event) => threads.setDraft(episodeId, event.target.value)}
           onKeyDown={(event) => {

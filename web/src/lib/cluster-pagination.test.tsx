@@ -1,45 +1,78 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { act, renderHook, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, renderHook, screen, waitFor } from "@testing-library/react";
+import { MemoryRouter } from "react-router-dom";
 import { afterEach, expect, it, vi } from "vitest";
 import type { ReactNode } from "react";
+import { ClusterLogs } from "@/components/incident/ClusterLogs";
 import * as api from "./api";
 import { useCluster, useUpdateIncident } from "./queries";
 
-afterEach(() => vi.restoreAllMocks());
+// The browser tests cover the virtualized rows. Here we check which batch reaches the table.
+vi.mock("@/components/LogTable", () => ({
+  LogTable: ({ logs }: { logs: api.StructuredLog[] }) => <div>{logs[0]?.message}</div>,
+}));
 
-it("fetches only the next log page and updates the incident in every cached page", async () => {
-  const get = vi.spyOn(api, "getCluster").mockImplementation(async (_id, params) => ({
-    cluster_id: "c1", logs_total: 5, logs: [{ message: String(params?.logsOffset) }],
-  }) as unknown as api.ClusterRecord);
-  const incident = { status: "acknowledged" };
-  const action: api.IncidentAction = { episode_id: "c1:1", action: "acknowledge" };
-  vi.spyOn(api, "updateIncident").mockResolvedValue(incident as never);
-  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-  const wrapper = ({ children }: { children: ReactNode }) => <QueryClientProvider client={client}>{children}</QueryClientProvider>;
-  const { result } = renderHook(() => ({ cluster: useCluster("c1", 2, 4), update: useUpdateIncident("c1") }), { wrapper });
-  await waitFor(() => expect(result.current.cluster.data?.pages).toHaveLength(1));
-  await act(async () => { await result.current.cluster.fetchNextPage(); });
-  await waitFor(() => expect(result.current.cluster.data?.pages).toHaveLength(2));
-  expect(get.mock.calls.map((call) => call[1])).toEqual([
-    { logsLimit: 2, logsOffset: 0 }, { logsLimit: 2, logsOffset: 2 },
-  ]);
-  expect(result.current.cluster.hasNextPage).toBe(false);
-  await act(async () => { await result.current.update.mutateAsync(action); });
-  await waitFor(() => expect(result.current.cluster.data?.pages.map((page) => page.incident)).toEqual([incident, incident]));
-  client.clear();
+afterEach(() => {
+  cleanup();
+  vi.restoreAllMocks();
 });
 
-it("rejects a later page when clustering changed the log list", async () => {
-  vi.spyOn(api, "getCluster").mockImplementation(async (_id, params) => ({
-    cluster_id: "c1", logs_total: 3, log_ids: params?.logsOffset ? ["new", "a", "b"] : ["a", "b", "c"], logs: [],
-  }) as unknown as api.ClusterRecord);
-  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-  const wrapper = ({ children }: { children: ReactNode }) => <QueryClientProvider client={client}>{children}</QueryClientProvider>;
-  const { result } = renderHook(() => useCluster("c1", 2, 4), { wrapper });
-  await waitFor(() => expect(result.current.data?.pages).toHaveLength(1));
-  let pageResult: Awaited<ReturnType<typeof result.current.fetchNextPage>> | undefined;
-  await act(async () => { pageResult = await result.current.fetchNextPage(); });
-  expect(pageResult?.isFetchNextPageError).toBe(true);
-  expect(result.current.data?.pages).toHaveLength(1);
-  client.clear();
+const logIds = Array.from({ length: 101 }, (_, i) => String(i));
+const first: api.ClusterRecord = {
+  cluster_id: "c1", status: "anomalous", score: 5, trace_ids: [],
+  first_seen: "2026-01-01T01:00:00Z", last_seen: "2026-01-01T01:01:00Z",
+  logs_total: logIds.length, log_ids: logIds,
+};
+
+function setup() {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity } } });
+  return ({ children }: { children: ReactNode }) => (
+    <QueryClientProvider client={client}>{children}</QueryClientProvider>
+  );
+}
+
+it("fetches only the requested log batch and updates the incident in every cached batch", async () => {
+  const get = vi.spyOn(api, "getCluster").mockResolvedValue(first);
+  const incident: api.IncidentEpisode = {
+    episode_id: "c1:1", status: "acknowledged", window_from: first.first_seen, window_to: first.last_seen,
+  };
+  vi.spyOn(api, "updateIncident").mockResolvedValue(incident);
+  const { result, rerender } = renderHook((offset: number) => ({
+    cluster: useCluster("c1", { logsOffset: offset }), update: useUpdateIncident("c1"),
+  }), { wrapper: setup(), initialProps: 0 });
+
+  await waitFor(() => expect(result.current.cluster.isSuccess).toBe(true));
+  rerender(100);
+  await waitFor(() => expect(result.current.cluster.isSuccess).toBe(true));
+  await act(async () => {
+    await result.current.update.mutateAsync({ episode_id: "c1:1", action: "acknowledge" });
+  });
+  await waitFor(() => expect(result.current.cluster.data?.incident).toEqual(incident));
+  rerender(0);
+  expect(result.current.cluster.data?.incident).toEqual(incident);
+  expect(get.mock.calls.map((call) => call[1])).toEqual([
+    { logsLimit: 100, logsOffset: 0 }, { logsLimit: 100, logsOffset: 100 },
+  ]);
+});
+
+it("hides a stale batch even when the log count stays the same and recovers on reload", async () => {
+  const changed = { ...first, log_ids: ["new", ...logIds.slice(1)] };
+  const log = { level: "ERROR" as const, timestamp: first.last_seen, service: "demo", trace_id: "", span_id: "" };
+  const get = vi.spyOn(api, "getCluster")
+    .mockResolvedValueOnce({ ...first, logs: [{ ...log, message: "Old log" }] })
+    .mockResolvedValueOnce({ ...changed, logs: [{ ...log, message: "Updated log" }] });
+  const view = (cluster: api.ClusterRecord) => (
+    <MemoryRouter><ClusterLogs cluster={cluster} refreshMs={false} /></MemoryRouter>
+  );
+  const { rerender } = render(view(first), { wrapper: setup() });
+  for (const page of [5, 7, 9, 11]) {
+    fireEvent.click(screen.getByRole("button", { name: "Trang " + page }));
+  }
+  expect(await screen.findByText("Old log")).toBeVisible();
+  rerender(view(changed));
+  expect(screen.queryByText("Old log")).toBeNull();
+  expect(screen.getByRole("alert")).toHaveTextContent("Danh sách log đã thay đổi");
+  fireEvent.click(screen.getByRole("button", { name: "Tải lại danh sách" }));
+  expect(await screen.findByText("Updated log")).toBeVisible();
+  expect(get).toHaveBeenCalledTimes(2);
 });

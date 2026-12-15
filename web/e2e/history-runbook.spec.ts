@@ -65,13 +65,15 @@ test("dashboard renders score history and opens the runbook without navigating a
   await page.mouse.click(chartBounds!.x + chartBounds!.width / 2, chartBounds!.y + chartBounds!.height / 2);
   const detail = page.getByRole("dialog", { name: "Chi tiết cụm" });
   await expect(detail.getByRole("heading", { name: "Xu hướng anomaly score" })).toBeVisible();
-  await page.setViewportSize({ width: 1280, height: 530 });
+  // Use a short viewport so the chart reaches its minimum height and the sheet scrolls.
+  await page.setViewportSize({ width: 1280, height: 320 });
   await expect.poll(() => detail.evaluate(el => el.scrollHeight - el.clientHeight)).toBeGreaterThan(100);
-  await detail.locator("canvas").hover({ position: { x: 160, y: 100 } });
+  await detail.evaluate(el => { el.scrollTop = el.scrollHeight; });
+  await detail.locator("canvas").hover({ position: { x: 160, y: 70 } });
   const scrollBeforeWheel = await detail.evaluate(el => el.scrollTop);
-  await page.mouse.wheel(0, 110);
+  await page.mouse.wheel(0, -110);
   await expect.poll(() => detail.evaluate(el => el.scrollTop), { timeout: 2500 })
-    .toBeGreaterThan(scrollBeforeWheel);
+    .toBeLessThan(scrollBeforeWheel);
 
   const historyCanvas = detail.locator("canvas");
   await historyCanvas.evaluate(canvas => canvas.scrollIntoView({ block: "end" }));
