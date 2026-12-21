@@ -862,6 +862,29 @@ def episode_fixture(clusters, conversations, monkeypatch):
     return active, windows
 
 
+def test_shared_chat_keeps_each_verified_author_and_excludes_profiles_from_prompt(
+    episode_fixture, azure_openai_env, monkeypatch,
+):
+    users = main.app.state.user_repository
+    users.set_display_name("test-admin", "Mạnh")
+    holder = patch_openai(monkeypatch, [fake_response(fake_message(content="OK")) for _ in range(2)])
+    root = "/assistant/clusters/c1/conversation"
+    params = {"episode_id": "c1:1"}
+    first = client.post(root + "/messages", params=params, json={"message": "X", "author": {"username": "fake"}})
+    assert first.json()["messages"][0]["author"] == {"username": "test-admin", "display_name": "Mạnh"}
+    users.set_display_name("test-admin", "Đổi tên")
+    users.create_admin("kgi", "temporary-test-password")
+    access, _, _ = main.app.state.session_repository.start(users.get("kgi"))
+    second = client.post(root + "/messages", params=params, json={"message": "Y"},
+                         headers={"Authorization": f"Bearer {access['token']}"})
+    messages = client.get(root, params=params).json()["messages"]
+    assert messages == second.json()["messages"]
+    assert messages[:2] == first.json()["messages"]
+    assert messages[2]["author"] == {"username": "kgi", "display_name": "kgi"}
+    assert "author" not in messages[1] and "author" not in messages[3]
+    assert all("author" not in row for row in holder["instance"].calls[1]["messages"])
+
+
 def test_two_episode_json_turns_use_only_scoped_context_and_tools(
     episode_fixture, conversations, azure_openai_env, monkeypatch,
 ):
@@ -956,6 +979,7 @@ def test_episode_stream_keeps_original_scope_when_recurrence_happens_mid_turn(
         events = [json.loads(line[6:]) for line in response.text.splitlines() if line.startswith("data: ")]
         assert events[-1]["conversation"] == client.get(root, params={"episode_id": f"c1:{number}"}).json()
         assert events[-1]["conversation"]["episode_id"] == f"c1:{number}"
+        assert events[-1]["conversation"]["messages"][0]["author"]["username"] == "test-admin"
         assert events[-1]["conversation"]["messages"][-1]["content"] == ("Answer one" if number == 1 else "Answer two")
     assert "EVIDENCE_1" in snapshots[0][1] and "EVIDENCE_2" in snapshots[1][1]
     assert all("QUESTION_1" not in content and "EVIDENCE_1" not in content for content in snapshots[1])

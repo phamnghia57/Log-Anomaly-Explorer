@@ -414,6 +414,7 @@ export interface AssistantToolCall {
 
 export interface AssistantMessage {
   role: AssistantRole;
+  author?: Profile;
   content: string | null;
   created_at: string;
   tool_calls?: AssistantToolCall[];

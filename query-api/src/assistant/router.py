@@ -9,12 +9,13 @@ from __future__ import annotations
 import json
 import logging
 
-from fastapi import APIRouter, HTTPException, Query, Request
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 
 from ingestion.src.storage import StorageError
 
+from ..auth import current_profile
 from ..incident_evidence import collect_episode_samples
 from . import config
 from .episode_context import EpisodeContext
@@ -127,7 +128,14 @@ def _sse(payload: dict) -> str:
     return f"data: {json.dumps(payload, ensure_ascii=False)}\n\n"
 
 
-def _sse_events(repository, cluster_id: str, turn: dict, episode_id: str | None = None):
+def _save_turn(repository, cluster_id, episode_id, messages, author):
+    # Snapshot only this turn's user message. Do not pass profile fields to the model.
+    attributed = [{**msg, "author": author} if msg["role"] == "user" else msg for msg in messages]
+    saved = repository.append_turn(cluster_id, attributed, episode_id=episode_id)
+    return _conversation_payload(cluster_id, saved["messages"], episode_id)
+
+
+def _sse_events(repository, cluster_id: str, turn: dict, episode_id: str | None, author: dict):
     """Day tung event cua 1 luot chat ra SSE: `delta` (doan chu model vua sinh),
     `tool` (ten tool AI dang tra cuu), roi `conversation` - TOAN BO hoi thoai da
     luu, dung shape voi response JSON de client dung chung mot cho xu ly.
@@ -140,8 +148,7 @@ def _sse_events(repository, cluster_id: str, turn: dict, episode_id: str | None 
             if "messages" not in event:
                 yield _sse(event)
                 continue
-            saved = repository.append_turn(cluster_id, event["messages"], episode_id=episode_id)
-            yield _sse({"conversation": _conversation_payload(cluster_id, saved["messages"], episode_id)})
+            yield _sse({"conversation": _save_turn(repository, cluster_id, episode_id, event["messages"], author)})
     except Exception as exc:  # noqa: BLE001 - giong nhanh JSON: khong lam sap service
         logger.exception("Assistant chat (stream) that bai cho cum %s", cluster_id)
         yield _sse({"error": f"AI Assistant loi: {type(exc).__name__}"})
@@ -150,6 +157,7 @@ def _sse_events(repository, cluster_id: str, turn: dict, episode_id: str | None 
 @router.post("/clusters/{cluster_id}/conversation/messages")
 def post_message(
     cluster_id: str, payload: ChatRequest, request: Request,
+    author: dict = Depends(current_profile),
     episode_id: str | None = Query(None, min_length=1, max_length=128),
 ):
     """Gui 1 tin nhan, AI co the tu goi tool de dieu tra truoc khi tra loi.
@@ -196,7 +204,7 @@ def post_message(
 
     if "text/event-stream" in request.headers.get("accept", ""):
         return StreamingResponse(
-            _sse_events(repository, cluster_id, turn, episode_id),
+            _sse_events(repository, cluster_id, turn, episode_id, author),
             media_type="text/event-stream",
             # Chan buffer cua proxy dung giua (xem deploy/Caddyfile) - buffer lai
             # thi stream ve mot cuc o cuoi, mat dung cai dang can.
@@ -211,5 +219,4 @@ def post_message(
         logger.exception("Assistant chat that bai cho cum %s", cluster_id)
         raise HTTPException(status_code=502, detail=f"AI Assistant loi: {type(exc).__name__}") from None
 
-    saved = repository.append_turn(cluster_id, new_messages, episode_id=episode_id)
-    return _conversation_payload(cluster_id, saved["messages"], episode_id)
+    return _save_turn(repository, cluster_id, episode_id, new_messages, author)

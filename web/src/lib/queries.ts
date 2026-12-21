@@ -183,10 +183,11 @@ export function assistantConversationKey(clusterId: string, episodeId?: string) 
   return ["assistant-conversation", clusterId, episodeId === undefined ? "cluster" : "episode", episodeId] as const;
 }
 
-export function useAssistantConversation(clusterId: string, episodeId?: string) {
+export function useAssistantConversation(clusterId: string, episodeId?: string, follow = false) {
   return useQuery({
     queryKey: assistantConversationKey(clusterId, episodeId),
     queryFn: ({ signal }) => getAssistantConversation(clusterId, signal, episodeId),
     refetchOnMount: "always",
+    refetchInterval: follow ? 15_000 : false,
   });
 }

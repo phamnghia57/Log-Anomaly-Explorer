@@ -35,9 +35,19 @@ function MessageBubble({ message, episode, isStreaming = false }: {
   if (!message.content) return null;
 
   const isUser = message.role === "user";
+  const author = message.author;
   const createdAt = message.created_at;
   return (
     <div className={isUser ? "ml-auto w-fit max-w-[90%]" : "min-w-0"}>
+      <div className={`mb-1 text-xs font-medium wrap-anywhere ${isUser ? "text-right" : "text-primary"}`}>
+        {!isUser ? "AI Assistant" : author?.username ? (
+          <><bdi>{author.display_name || author.username}</bdi>
+            {author.display_name && author.display_name !== author.username && (
+              <span className="font-normal text-muted-foreground"> (@<bdi>{author.username}</bdi>)</span>
+            )}
+          </>
+        ) : isStreaming ? "Bạn" : "Không rõ người gửi"}
+      </div>
       <div className={`text-sm leading-relaxed wrap-anywhere ${
         isUser ? "rounded-2xl rounded-br-sm bg-primary px-3 py-2 whitespace-pre-wrap text-primary-foreground" : ""
       }`}>
@@ -175,8 +185,10 @@ function AssistantThread({ clusterId, episode, threads, readOnly, open }: {
   open: boolean;
 }) {
   const episodeId = episode?.episode_id;
-  const { data, isLoading, isError, isFetching, refetch } = useAssistantConversation(clusterId, episodeId);
   const { draft, turn, error } = threads.get(episodeId);
+  const { data, isLoading, isError, isFetching, refetch } = useAssistantConversation(
+    clusterId, episodeId, open && !readOnly && !turn,
+  );
   const listRef = useRef<HTMLDivElement>(null);
   const followTop = useRef<number | null>(null);
   const messages = data?.messages ?? [];

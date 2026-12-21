@@ -315,6 +315,10 @@ Response:
 
 Nếu có query `episode_id`, response thêm trường `episode_id` ngang hàng với
 `cluster_id`. Hội thoại cũ theo cụm giữ nguyên khóa và không được gán vào một đợt.
+Các quản trị viên dùng chung hội thoại trong mỗi đợt. Với câu hỏi mới, máy chủ
+lưu `author: { "username": "manhpd", "display_name": "Mạnh" }` từ tài khoản
+đã xác thực tại lúc nhận tin. JSON và SSE trả cùng thông tin này. Đổi tên
+không thay đổi lịch sử. Tin cũ thiếu `author` hiển thị “Không rõ người gửi”.
 
 ### `POST /assistant/clusters/{cluster_id}/conversation/messages`
 Gửi 1 tin nhắn, AI có thể tự gọi tool để điều tra thêm trước khi trả lời. Trả về **toàn bộ** hội

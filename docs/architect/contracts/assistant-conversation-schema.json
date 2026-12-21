@@ -24,6 +24,16 @@
         "required": ["role", "created_at"],
         "properties": {
           "role": { "type": "string", "enum": ["user", "assistant", "tool"] },
+          "author": {
+            "description": "Tài khoản và tên hiển thị tại lúc gửi câu hỏi. Tin cũ có thể thiếu trường này.",
+            "type": "object",
+            "required": ["username", "display_name"],
+            "properties": {
+              "username": { "type": "string" },
+              "display_name": { "type": "string" }
+            },
+            "additionalProperties": false
+          },
           "content": { "type": ["string", "null"] },
           "created_at": { "type": "string", "format": "date-time" },
           "tool_calls": {

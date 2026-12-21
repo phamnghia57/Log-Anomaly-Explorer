@@ -147,6 +147,27 @@ test("keeps an in-flight reply with its original episode when a recurrence chang
   expect(reads).toContain(second.episode_id);
 });
 
+test("displays saved senders, unknown authors and AI labels for the selected episode", async ({ page }) => {
+  const { saved, state } = await mockConversations(page);
+  state.current = second;
+  saved.set(first.episode_id, [
+    { role: "user", content: "Hỏi trước khi cập nhật", created_at: first.window_from },
+    { role: "user", content: "Kiểm tra log", created_at: first.window_from,
+      author: { username: "manhpd", display_name: "Mạnh" } },
+    reply,
+  ]);
+  await page.goto(`/clusters/${clusterId}`);
+  await page.getByRole("button", { name: "Mở AI Assistant" }).click();
+  const panel = page.getByRole("region", { name: "Điều tra với AI Assistant" });
+  await panel.getByRole("button", { name: "Lịch sử trò chuyện" }).click();
+  await panel.getByRole("button", { name: /^Đợt #1 · Đã đóng/ }).click();
+  const log = panel.getByRole("log");
+  await expect(log).toContainText("Mạnh (@manhpd)");
+  await expect(log).toContainText("Không rõ người gửi");
+  await expect(log).toContainText("AI Assistant");
+  await expect(page.getByRole("heading", { name: "Đợt #1 · Đã đóng" })).toBeVisible();
+});
+
 test("handles load errors and a closed-episode conflict without falling back to cluster chat", async ({ page }) => {
   const { state, reads, sends } = await mockConversations(page);
   state.failLoads = true;
