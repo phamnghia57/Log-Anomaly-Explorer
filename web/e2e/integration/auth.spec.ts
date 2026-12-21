@@ -16,6 +16,22 @@ async function login(page: Page, destination = "/search") {
   return result.json() as Promise<{ token: string; expires_at: string; session_id: string }>;
 }
 
+test("profile defaults to the login name, persists edits and resets on blank", async ({ page }) => {
+  await login(page);
+  const trigger = page.getByRole("button", { name: "Menu quản trị" });
+  const username = process.env.AUTH_E2E_USERNAME!;
+  await expect(trigger).toContainText(username);
+  for (const name of ["Phạm Đức Mạnh", ""]) {
+    await trigger.click();
+    await page.getByRole("menuitem", { name: "Chỉnh sửa hồ sơ" }).click();
+    await page.getByLabel("Tên hiển thị", { exact: true }).fill(name);
+    await page.getByRole("button", { name: "Lưu thay đổi" }).click();
+    await expect(trigger).toContainText(name || username);
+    await page.reload();
+    await expect(trigger).toContainText(name || username);
+  }
+});
+
 test("login uses HttpOnly cookie through proxy; logout revokes copied access", async ({ page, context }) => {
   const access = await login(page);
   const cookies = await context.cookies();

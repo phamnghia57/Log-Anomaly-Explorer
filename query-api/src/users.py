@@ -14,6 +14,7 @@ USER_MAPPING = {
     "dynamic": "strict",
     "properties": {
         "username": {"type": "keyword"},
+        "display_name": {"type": "keyword", "index": False, "doc_values": False},
         "password_hash": {"type": "keyword", "index": False, "doc_values": False},
         "role": {"type": "keyword"},
         "created_at": {"type": "date"},
@@ -63,6 +64,13 @@ class UserRepository:
             return None
         except Exception:
             raise StorageError("cannot read admin user") from None
+
+    def set_display_name(self, username: str, name: str | None) -> None:
+        # A profile edit must not change auth_version or overwrite credentials.
+        try:
+            self.client.update(index=self.index, id=username, body={"doc": {"display_name": name}})
+        except Exception:
+            raise StorageError("cannot update display name") from None
 
     def active_usernames(self) -> list[str]:
         """Only return account names, including legacy admins without an enabled field."""

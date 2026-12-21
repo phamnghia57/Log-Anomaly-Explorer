@@ -5,6 +5,8 @@ import { triagePath, triageResponse } from "./triage-fixture";
 // reach the integration server, get a real 401 and sign the test user out.
 export const test = base.extend({
   context: async ({ context }, runTest) => {
+    await context.route("**/api/auth/profile",
+      route => route.fulfill({ json: { username: "test-admin", display_name: "test-admin" } }));
     await context.route((url) => url.pathname === "/api/clusters/triage/notifications",
       route => route.fulfill({ json: { total: 0, items: [] } }));
     await context.route("**/api/clusters/triage/assignees",

@@ -43,6 +43,26 @@ def bearer(access):
     return {"Authorization": f"Bearer {access['token']}"}
 
 
+def test_profile_only_updates_current_admin_without_rotating_session(stack):
+    access, refresh = login(stack)
+    url = "/auth/profile"
+    headers = bearer(access)
+    username = stack.credentials["username"]
+    original = stack.repository.get(username)
+    assert stack.http.get(url).status_code == 401
+    assert stack.http.get(url, headers=headers).json() == {"username": username, "display_name": username}
+    for payload in ({"display_name": "a", "username": "other"}, {"display_name": "a" * 65},
+                    {"display_name": "a\u202eb"}, {"display_name": "a\nb"}):
+        assert stack.http.patch(url, headers=headers, json=payload).status_code == 422
+    for value, expected in [("  Mạnh  ", "Mạnh"), ("  ", username)]:
+        response = stack.http.patch(url, headers=headers, json={"display_name": value})
+        assert response.json() == {"username": username, "display_name": expected}
+        assert response.headers["cache-control"] == "no-store"
+        assert stack.http.get(url, headers=headers).json() == response.json()
+    assert stack.repository.get(username) == {**original, "display_name": None}
+    assert stack.http.post("/auth/refresh", headers=cookie(refresh)).status_code == 200
+
+
 def test_login_cookie_and_stored_session_do_not_expose_refresh_token(stack):
     access, refresh = login(stack)
     claims = tokens.decode_access_token(access["token"])

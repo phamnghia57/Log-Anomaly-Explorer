@@ -9,6 +9,7 @@ import {
   getClusterHistory,
   getIncidentEvidence,
   getClusteringHeartbeat,
+  getProfile,
   listAssignmentNotifications,
   listClusters,
   listClusterTriage,
@@ -28,6 +29,18 @@ export function useClusters(since?: string, refetchIntervalMs: number | false = 
     queryKey: ["clusters", since],
     queryFn: ({ signal }) => listClusters({ since }, signal),
     refetchInterval: refetchIntervalMs, // du lieu "song" - cum co the doi status/score giua cac lan clustering chay
+  });
+}
+
+export const profileKey = (sessionId?: string) => ["profile", sessionId] as const;
+
+export function useProfile(sessionId?: string) {
+  return useQuery({
+    queryKey: profileKey(sessionId),
+    queryFn: sessionId ? ({ signal }) => getProfile(signal) : skipToken,
+    staleTime: 60_000,
+    refetchOnWindowFocus: "always",
+    retry: false,
   });
 }
 

@@ -34,6 +34,11 @@ account cannot restore old grants. Only admin can log in; viewer reserves no API
 - POST /auth/login returns JSON `{token, expires_at, session_id}` and sets the refresh cookie.
 - POST /auth/refresh rotates the cookie and returns the same response shape. A tab with an
   established session sends `expected_session_id` to confirm that the cookie still belongs to it.
+- Run `python -m query-api.src.manage_auth init` on upgrade to add the optional
+  `display_name` field to the strict users mapping. GET /auth/profile returns only
+  `username` and `display_name` for the authenticated caller. PATCH /auth/profile
+  accepts only `display_name` (up to 64 characters, blank resets to username).
+  Both use Bearer authentication and the same CSRF header as login.
 - POST /auth/logout revokes the verified target session and returns 204. The browser supplies
   the access token and expected session ID so logout can revoke a session whose cookie is missing.
   The API preserves a cookie for a different session and returns 401 if it cannot verify the target.

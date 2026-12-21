@@ -1,6 +1,7 @@
 """Admin auth with persistent revocation and rotating refresh cookies."""
 
 import secrets
+import unicodedata
 from datetime import datetime, timezone
 import jwt
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
@@ -93,6 +94,37 @@ def require_admin(request: Request,
         raise unauthorized() from None
     except (JWTConfigurationError, StorageError):
         raise HTTPException(503, "Authentication unavailable") from None
+
+
+class ProfileUpdate(BaseModel, extra="forbid"):
+    display_name: StrictStr = Field(max_length=64)
+
+
+@router.get("/profile")
+def current_profile(admin: dict = Depends(require_admin),
+                    repository: UserRepository = Depends(get_user_repository)) -> dict:
+    username = admin["sub"]
+    try:
+        user = repository.get(username)
+    except StorageError:
+        raise HTTPException(503, "User storage unavailable") from None
+    if not active_admin(user, username):
+        raise unauthorized()
+    return {"username": username, "display_name": user.get("display_name") or username}
+
+
+@router.patch("/profile")
+def update_profile(payload: ProfileUpdate, admin: dict = Depends(require_admin),
+                   repository: UserRepository = Depends(get_user_repository)) -> dict:
+    name = payload.display_name.strip()
+    if any(unicodedata.category(char) in {"Cc", "Cf", "Cs", "Zl", "Zp"} for char in name):
+        raise HTTPException(422, "Invalid display name")
+    username = admin["sub"]
+    try:
+        repository.set_display_name(username, name or None)
+    except StorageError:
+        raise HTTPException(503, "User storage unavailable") from None
+    return {"username": username, "display_name": name or username}
 
 
 class LoginRequest(BaseModel):

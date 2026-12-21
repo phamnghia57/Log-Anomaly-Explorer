@@ -216,9 +216,9 @@ describe("frontend authentication integration", () => {
     expect(getSession()).toBeNull();
     expect(localStorage.getItem(AUTH_STORAGE_KEY)).toBeNull();
     expectEmptyCache();
-    // The search and header queries start together. Neither may retry a rejected token.
+    // Search, notifications and profile start together. None may retry a rejected token.
     expect(fetchMock.mock.calls.map(([url]) => new URL(url).pathname).sort())
-      .toEqual(["/api/clusters/triage/notifications", "/api/search"]);
+      .toEqual(["/api/auth/profile", "/api/clusters/triage/notifications", "/api/search"]);
     expect(JSON.parse(screen.getByTestId("location").textContent!)).toEqual({ path: "/login", state: { from: "/search?trace_id=abc" } });
   });
 
