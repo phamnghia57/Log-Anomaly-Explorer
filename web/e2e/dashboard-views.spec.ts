@@ -1,4 +1,5 @@
-import { expect, test, type Page } from "@playwright/test";
+import type { Page } from "@playwright/test";
+import { expect, test } from "./mock-session-test";
 import type { ClusterHistoryPoint, ClusterRecord, IncidentAction, IncidentEpisode } from "../src/lib/api";
 import { triagePath, triageResponse } from "./triage-fixture";
 
