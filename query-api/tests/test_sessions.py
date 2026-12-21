@@ -166,7 +166,82 @@ def test_operator_change_revokes_every_session(stack, action, value):
         assert stack.http.get("/search", headers=bearer(first)).status_code == 401
 
 
-@pytest.mark.parametrize("path", ["/auth/login", "/auth/refresh", "/auth/logout"])
+def change_password(stack, access, refresh, **fields):
+    payload = {"current_password": stack.credentials["password"],
+               "new_password": "a different test password", **fields}
+    return stack.http.post("/auth/password", json=payload, headers={**bearer(access), **cookie(refresh)})
+
+
+def test_self_password_change_preserves_one_session_without_extending_it(stack):
+    access, refresh = login(stack)
+    other, other_refresh = login(stack)
+    changed = change_password(stack, access, refresh)
+    assert changed.status_code == 200
+    assert changed.headers["cache-control"] == "no-store"
+    assert "HttpOnly" in changed.headers["set-cookie"]
+    new = changed.json()
+    rotated = changed.cookies["lae_refresh"]
+    assert new["session_id"] == access["session_id"]
+    assert tokens.decode_refresh_token(rotated)["exp"] == tokens.decode_refresh_token(refresh)["exp"]
+    for old, old_refresh in [(access, refresh), (other, other_refresh)]:
+        assert stack.http.get("/search", headers=bearer(old)).status_code == 401
+        assert stack.http.post("/auth/refresh", headers=cookie(old_refresh)).status_code == 401
+    assert stack.http.get("/search", headers=bearer(new)).status_code == 200
+    assert stack.http.post("/auth/refresh", headers=cookie(rotated)).status_code == 200
+    assert stack.http.post("/auth/login", json=stack.credentials).status_code == 401
+    stack.credentials["password"] = "a different test password"
+    login(stack)
+
+
+def test_password_change_rejects_wrong_password_mixed_sessions_and_unsafe_input(stack):
+    access, refresh = login(stack)
+    other, other_refresh = login(stack)
+    assert change_password(stack, access, other_refresh).status_code == 401
+    assert change_password(stack, access, refresh, current_password="incorrect").status_code == 400
+    for fields in [{"new_password": "short"}, {"new_password": " " * 18}, {"new_password": "X" * 129},
+                   {"new_password": stack.credentials["password"]}, {"username": "somebody-else"}]:
+        rejected = change_password(stack, access, refresh, **fields)
+        assert rejected.status_code == 422
+        assert stack.credentials["password"] not in rejected.text
+        assert "set-cookie" not in rejected.headers
+    for valid in [access, other]:
+        assert stack.http.get("/search", headers=bearer(valid)).status_code == 200
+    login(stack)
+
+
+def test_password_change_cannot_overwrite_an_account_change(stack):
+    access, refresh = login(stack)
+    original = stack.repository.replace_password
+
+    def concurrent_change(record, password):
+        stack.repository.administer(stack.credentials["username"], "disable")
+        return original(record, password)
+
+    with patch.object(stack.repository, "replace_password", concurrent_change):
+        result = change_password(stack, access, refresh)
+    assert result.status_code == 409 and "set-cookie" not in result.headers
+    assert not stack.repository.get(stack.credentials["username"])["enabled"]
+
+
+def test_concurrent_logout_after_password_commit_requires_new_login(stack):
+    access, refresh = login(stack)
+    sessions = stack.app.state.session_repository
+    original = sessions.rotate
+
+    def revoke_first(sid, record, version):
+        sessions.revoke(sid)
+        return original(sid, record, version)
+
+    with patch.object(sessions, "rotate", revoke_first):
+        result = change_password(stack, access, refresh)
+    assert result.status_code == 409 and "set-cookie" not in result.headers
+    assert result.headers["x-auth-reason"] == "password_changed"
+    assert stack.http.post("/auth/refresh", headers=cookie(refresh)).status_code == 401
+    stack.credentials["password"] = "a different test password"
+    login(stack)
+
+
+@pytest.mark.parametrize("path", ["/auth/login", "/auth/refresh", "/auth/logout", "/auth/password"])
 @pytest.mark.parametrize("origin", ["null", "https://evil.example"])
 def test_auth_post_checks_origin_and_never_caches_errors(stack, path, origin):
     response = stack.http.post(path, json=stack.credentials, headers={"Origin": origin})

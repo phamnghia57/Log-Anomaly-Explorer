@@ -8,12 +8,13 @@ from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from fastapi.exceptions import RequestValidationError
 from fastapi.routing import APIRoute
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
+from opensearchpy.exceptions import ConflictError
 from pydantic import BaseModel, Field, SecretStr, StrictStr
 from ingestion.src.storage import StorageError
 from . import config
 from .login_limits import LoginLimited, LoginLimiter
 from .passwords import hash_password, verify_password
-from .sessions import SessionRepository, active_admin
+from .sessions import SessionRepository, active_admin, user_version
 from .tokens import JWTConfigurationError, decode_access_token, decode_refresh_token, jwt_settings
 from .users import UserRepository
 
@@ -173,6 +174,55 @@ def login(credentials: LoginRequest, response: Response,
     except (JWTConfigurationError, StorageError, jwt.InvalidTokenError):
         raise HTTPException(503, "Authentication unavailable") from None
     set_refresh_cookie(response, refresh, expires)
+    return access
+
+
+class PasswordChange(BaseModel, extra="forbid"):
+    current_password: SecretStr
+    new_password: SecretStr = Field(min_length=15, max_length=128)
+
+
+@router.post("/password")
+def change_password(payload: PasswordChange, request: Request, response: Response,
+                    admin: dict = Depends(require_admin),
+                    repository: UserRepository = Depends(get_user_repository),
+                    sessions: SessionRepository = Depends(get_session_repository),
+                    limiter: LoginLimiter = Depends(get_login_limiter)) -> dict:
+    current = payload.current_password.get_secret_value()
+    new = payload.new_password.get_secret_value()
+    if not new.strip() or new == current:
+        raise HTTPException(422, "Choose a different password")
+    try:
+        token = request.cookies.get(COOKIE_NAME, "")
+        claims = decode_refresh_token(token)
+        if any(claims[key] != admin[key] for key in ("sid", "sub", "ver")):
+            raise unauthorized()
+        session = sessions.verified_refresh_record(token, claims, repository)
+        record = repository.get_record(admin["sub"])
+        user = record["_source"] if record else None
+        if not active_admin(user, admin["sub"]) or user_version(user) != admin["ver"]:
+            raise unauthorized()
+        reservation = limiter.reserve(admin["sub"])
+        if not verify_password(current, user.get("password_hash") or _DUMMY_HASH):
+            raise HTTPException(400, "Incorrect current password")
+        limiter.reset(reservation)
+        version = repository.replace_password(record, new)
+    except LoginLimited as exc:
+        raise HTTPException(429, "Too many attempts", headers={"Retry-After": str(exc.retry_after)}) from None
+    except jwt.InvalidTokenError:
+        raise unauthorized() from None
+    except ConflictError:
+        raise HTTPException(409, "Account changed. Reload and retry.") from None
+    except (StorageError, JWTConfigurationError):
+        raise HTTPException(503, "Authentication unavailable") from None
+
+    # The password is committed. A concurrent logout must win over reissuing tokens.
+    try:
+        access, replacement, expires = sessions.rotate(admin["sid"], session, version)
+    except (StorageError, JWTConfigurationError, ConflictError, jwt.InvalidTokenError):
+        raise HTTPException(409, "Password changed. Sign in again.",
+                            headers={"X-Auth-Reason": "password_changed"}) from None
+    set_refresh_cookie(response, replacement, expires)
     return access
 
 

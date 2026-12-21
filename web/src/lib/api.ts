@@ -6,7 +6,7 @@
 // hinh qua bien moi truong (VITE_API_BASE_URL), khong hardcode.
 
 import {
-  authGeneration, clearSession, getSession, loginSession, refreshSession,
+  authGeneration, clearRejectedSession, clearSession, getSession, loginSession, refreshSession,
   SESSION_EXPIRED_MESSAGE, useAuthStore,
 } from "./auth";
 import { API_BASE_URL, ApiError } from "./api-base";
@@ -221,7 +221,7 @@ async function queryJson<T>(path: QueryPath, params?: Record<string, string | un
       session = latest && latest.token !== session.token ? latest : await refreshSession(true);
       continue;
     }
-    clearSession("expired");
+    await clearRejectedSession(session.token);
     throw new ApiError(SESSION_EXPIRED_MESSAGE, 401);
   }
   if (!res.ok) {

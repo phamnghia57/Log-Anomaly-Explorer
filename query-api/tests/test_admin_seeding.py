@@ -101,6 +101,8 @@ def test_seed_creates_schema_valid_admin_in_users_only(repository, credentials, 
         (Path(__file__).parents[2] / "docs/architect/contracts/users-schema.json").read_text()
     )
     validate(body, schema, format_checker=FormatChecker())
+    for display_name in ("Mạnh", None):
+        validate({**body, "display_name": display_name}, schema, format_checker=FormatChecker())
     assert set(body) == {"username", "password_hash", "role", "created_at", "enabled", "auth_version"}
     assert body["enabled"] is True
     assert body["auth_version"]

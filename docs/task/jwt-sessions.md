@@ -6,7 +6,7 @@ Design for review by Nghĩa. Refs #73. Baseline: main `33515bd`.
 
 Access JWTs last 900 seconds by default. A login creates an independent session with an
 absolute 604800-second expiry. Refresh rotates the refresh JWT without extending that expiry.
-Logout revokes the browser session; changing account state, role, password or auth version
+Logout revokes the browser session; an operator changing account state, role, password or auth version
 invalidates every account session. Requests starting authentication after the change is
 acknowledged are rejected; already authorized in-flight work can finish.
 
@@ -39,6 +39,11 @@ account cannot restore old grants. Only admin can log in; viewer reserves no API
   `username` and `display_name` for the authenticated caller. PATCH /auth/profile
   accepts only `display_name` (up to 64 characters, blank resets to username).
   Both use Bearer authentication and the same CSRF header as login.
+- POST /auth/password verifies the current password and matching Bearer and refresh
+  tokens. It replaces the password and account version together, then rotates only the
+  verified browser session without changing its ID or absolute expiry. Other sessions
+  cannot use either token afterwards. A concurrent revoke wins. If session rotation
+  fails after the password is committed, sign in again using the new password.
 - POST /auth/logout revokes the verified target session and returns 204. The browser supplies
   the access token and expected session ID so logout can revoke a session whose cookie is missing.
   The API preserves a cookie for a different session and returns 401 if it cannot verify the target.

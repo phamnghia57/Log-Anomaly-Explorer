@@ -52,7 +52,7 @@ async function authLock<T>(callback: () => Promise<T>): Promise<T> {
   if (!navigator.locks) throw new ApiError("Trình duyệt cần hỗ trợ Web Locks để đăng nhập an toàn.", 0);
   return navigator.locks.request("lae-auth-session", callback);
 }
-async function authPost(action: "login" | "refresh" | "logout", payload?: Record<string, string>,
+async function authPost(action: "login" | "refresh" | "logout" | "password", payload?: Record<string, string>,
                         accessToken?: string) {
   if (new URL(API_BASE_URL).origin !== window.location.origin) {
     throw new ApiError("Cần cấu hình API qua /api trên cùng địa chỉ với web.", 0);
@@ -68,6 +68,19 @@ async function authPost(action: "login" | "refresh" | "logout", payload?: Record
     });
   } catch {
     throw new ApiError("Không kết nối được máy chủ. Vui lòng thử lại.", 0);
+  }
+  if (action === "password" && !response.ok) {
+    if (response.headers.get("X-Auth-Reason") === "password_changed") {
+      throw new PasswordChangedError();
+    }
+    const messages: Record<number, string> = {
+      400: "Mật khẩu hiện tại không đúng.",
+      401: "Phiên đã thay đổi. Vui lòng tải lại trang và thử lại.",
+      409: "Tài khoản vừa thay đổi. Vui lòng tải lại trang và thử lại.",
+      422: "Dùng mật khẩu khác mật khẩu hiện tại, dài từ 15 đến 128 ký tự.",
+      429: "Bạn đã thử quá nhiều lần. Vui lòng thử lại sau.",
+    };
+    throw new ApiError(messages[response.status] ?? "Không thể xác nhận đổi mật khẩu. Vui lòng thử lại.", response.status);
   }
   if (action === "login" && response.status === 429) {
     const seconds = Number(response.headers.get("Retry-After"));
@@ -125,6 +138,48 @@ export function refreshSession(force = false): Promise<AuthSession> {
   return task;
 }
 
+export class PasswordChangedError extends Error {
+  constructor() { super("Mật khẩu đã đổi. Vui lòng đăng nhập lại bằng mật khẩu mới."); }
+}
+
+export async function changePassword(currentPassword: string, newPassword: string) {
+  const generation = authGeneration();
+  const session = getSession();
+  if (!session) throw new SessionExpiredError();
+  if (Date.parse(session.expires_at) <= Date.now()) await refreshSession();
+  return authLock(async () => {
+    const current = getSession();
+    if (generation !== authGeneration() || current?.session_id !== session.session_id) throw new SessionExpiredError();
+    try {
+      const response = await authPost("password", {
+        current_password: currentPassword, new_password: newPassword,
+      }, current.token);
+      if (generation !== authGeneration()) throw new SessionExpiredError();
+      const renewed = await readSession(response);
+      if (generation !== authGeneration()) throw new SessionExpiredError();
+      if (renewed.session_id !== current.session_id) throw new PasswordChangedError();
+      saveSession(renewed);
+      channel?.postMessage({ type: "password", session_id: current.session_id });
+    } catch (error) {
+      if (error instanceof PasswordChangedError && generation === authGeneration()) {
+        channel?.postMessage({ type: "logout", session_id: current.session_id });
+        clearSession("expired");
+      }
+      throw error;
+    }
+  });
+}
+
+// A request started before password rotation can still reject the previous access token.
+export async function clearRejectedSession(token: string) {
+  const generation = authGeneration();
+  const clearIfCurrent = async () => {
+    if (generation === authGeneration() && getSession()?.token === token) clearSession("expired");
+  };
+  if (!navigator.locks) return clearIfCurrent();
+  await authLock(clearIfCurrent);
+}
+
 export async function logoutSession() {
   // Keep the UI honest: a network failure must not be reported as server logout.
   const current = getSession();
@@ -150,10 +205,11 @@ export function startAuthSync() {
   channel = connection;
   connection.onmessage = (event) => {
     const message: unknown = event.data;
-    if (message && typeof message === "object" && "type" in message && message.type === "logout"
+    if (message && typeof message === "object" && "type" in message
         && "session_id" in message && typeof message.session_id === "string"
         && getSession()?.session_id === message.session_id) {
-      clearSession();
+      if (message.type === "logout") clearSession();
+      if (message.type === "password") void refreshSession(true).catch(() => {});
     }
     if (event.data === "login") {
       // The pending request from the previous identity is discarded before restoring.

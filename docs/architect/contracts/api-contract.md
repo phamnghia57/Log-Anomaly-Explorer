@@ -258,6 +258,16 @@ index explicitly; there is no public registration or password-reset endpoint.
   returns 401 before rotation. On success, 200 returns the login response shape and rotates
   the cookie. Invalid, expired, or reused refresh credentials return 401. Reuse revokes the
   associated session. Storage or configuration failure returns 503.
+- `GET /auth/profile` and `PATCH /auth/profile` require Bearer and the auth CSRF header.
+  Both return the caller's `{username, display_name}`. PATCH accepts `{display_name}`
+  only, up to 64 characters. A blank name restores the username.
+- `POST /auth/password` requires Bearer, matching refresh cookie and
+  `{current_password, new_password}`. Choose a different, nonblank password of 15–128
+  characters. Returns the login shape and rotates the cookie for the same session.
+  All other sessions lose access. Incorrect password returns 400, invalid input 422,
+  throttled attempts 429, concurrent changes 409. A 409 with
+  `X-Auth-Reason: password_changed` means the password was saved but the browser
+  must sign in again using the new password.
 - `POST /auth/logout` revokes the session identified by a verified cookie or valid Bearer
   access token. The browser sends `{expected_session_id}` to identify the intended session.
   The API returns 204 after revocation or when that verified session is already revoked.

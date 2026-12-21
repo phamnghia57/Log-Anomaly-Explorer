@@ -1,4 +1,4 @@
-import { ChevronDown, LogIn, LogOut, ShieldUser, UserRoundPen } from "lucide-react";
+import { ChevronDown, KeyRound, LogIn, LogOut, ShieldUser, UserRoundPen } from "lucide-react";
 import { useRef, useState } from "react";
 import { toast } from "sonner";
 import { Link, useLocation, useNavigate } from "react-router-dom";
@@ -16,12 +16,14 @@ import {
   DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel,
   DropdownMenuSeparator, DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
+import { PasswordDialog } from "./PasswordDialog";
 
 export function AdminMenu() {
   const session = useAuthSession();
   const { data: profile, isError, refetch } = useProfile(session?.session_id);
   const trigger = useRef<HTMLButtonElement>(null);
   const [editing, setEditing] = useState(false);
+  const [passwordOpen, setPasswordOpen] = useState(false);
   const [saveError, setSaveError] = useState("");
   const navigate = useNavigate();
   const location = useLocation();
@@ -93,6 +95,9 @@ export function AdminMenu() {
           <DropdownMenuItem disabled={!profile?.username || pending} onSelect={() => { setSaveError(""); setEditing(true); }}>
             <UserRoundPen /> Chỉnh sửa hồ sơ
           </DropdownMenuItem>
+          <DropdownMenuItem disabled={pending} onSelect={() => setPasswordOpen(true)}>
+            <KeyRound /> Đổi mật khẩu
+          </DropdownMenuItem>
           <DropdownMenuSeparator />
           <DropdownMenuItem disabled={pending} onSelect={(event) => { event.preventDefault(); void logout(); }}>
             <LogOut aria-hidden="true" /> {pending ? "Đang đăng xuất..." : "Đăng xuất"}
@@ -122,6 +127,8 @@ export function AdminMenu() {
           </form>
         </DialogContent>
       </Dialog>
+      {passwordOpen && <PasswordDialog username={profile?.username} onClose={() => setPasswordOpen(false)}
+        restoreFocus={() => trigger.current?.focus()} />}
     </>
   );
 }

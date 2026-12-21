@@ -10,6 +10,12 @@
       "type": "string",
       "description": "Dinh danh duy nhat, dung lam document _id trong index `users`"
     },
+    "display_name": {
+      "type": ["string", "null"],
+      "minLength": 1,
+      "maxLength": 64,
+      "description": "Optional profile label. Missing or null uses the username. Changing this label preserves all sessions."
+    },
     "password_hash": {
       "type": "string",
       "description": "Hash (vi du bcrypt), KHONG BAO GIO luu plaintext password"
@@ -22,7 +28,7 @@
     "created_at": { "type": "string", "format": "date-time" },
     "enabled": { "type": "boolean", "default": true },
     "auth_version": { "type": "string", "minLength": 1,
-      "description": "Random account epoch; absent legacy accounts use legacy. Changed atomically on operator actions." },
+      "description": "Random account epoch. Legacy accounts without this field use legacy. Operator actions revoke all sessions. A self-service password change rotates the epoch and renews only the verified browser session." },
     "last_login_at": {
       "type": ["string", "null"],
       "format": "date-time",

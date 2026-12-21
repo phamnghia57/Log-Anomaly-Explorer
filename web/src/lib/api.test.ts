@@ -374,6 +374,19 @@ describe("admin login and authenticated API requests", () => {
     expect(localStorage.getItem(AUTH_STORAGE_KEY)).toBeNull();
   });
 
+  it("keeps renewed access when a request rejects the old token after password rotation", async () => {
+    const current = session();
+    saveSession(current);
+    let finish!: (response: Response) => void;
+    fetchMock.mockReturnValueOnce(new Promise<Response>((resolve) => { finish = resolve; }));
+    const request = searchLogs({});
+    const renewed = { ...current, token: "rotated" };
+    saveSession(renewed);
+    finish(new Response("Unauthorized", { status: 401 }));
+    await expect(request).rejects.toMatchObject({ status: 401 });
+    expect(getSession()).toEqual(renewed);
+  });
+
   it("does not let a late 401 from an old request erase a newer login", async () => {
     saveSession(session());
     let finish!: (response: Response) => void;
