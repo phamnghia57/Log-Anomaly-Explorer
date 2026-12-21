@@ -94,7 +94,8 @@ test("keeps an in-flight reply with its original episode when a recurrence chang
   const prompt = panel.getByPlaceholder("Hỏi về nguyên nhân, cách sửa…");
   await expect(panel.getByText(/Hội thoại theo đợt #1/)).toBeVisible();
   await prompt.fill("Câu hỏi cho đợt một");
-  await panel.getByRole("button", { name: "Lịch sử hội thoại của cụm" }).click();
+  await panel.getByRole("button", { name: "Lịch sử trò chuyện" }).click();
+  await panel.getByRole("button", { name: /Lịch sử cũ/ }).click();
   await expect(panel.getByText("Hội thoại được lưu trước khi tách đợt")).toBeVisible();
   await expect(prompt).toHaveCount(0);
   await panel.getByRole("button", { name: "Về hội thoại theo đợt" }).click();
@@ -130,7 +131,9 @@ test("keeps an in-flight reply with its original episode when a recurrence chang
   releaseFirstRead();
   await expect(panel.getByText("Đợt đã đóng · Chỉ đọc")).toBeVisible();
   await expect(prompt).toHaveCount(0);
-  await page.getByRole("button", { name: /^Đợt hiện tại/ }).click();
+  await panel.getByRole("button", { name: "Lịch sử trò chuyện" }).click();
+  await panel.getByRole("button", { name: /^Đợt hiện tại/ }).click();
+  await expect(page.getByRole("button", { name: /^Đợt hiện tại/ })).toHaveAttribute("aria-pressed", "true");
   await expect(prompt).toHaveValue("Tin nháp riêng của đợt hai");
 
   await page.reload();
@@ -183,7 +186,8 @@ test("opens legacy chat read-only when the current episode is unavailable", asyn
   const panel = page.getByRole("region", { name: "Điều tra với AI Assistant" });
   await expect(panel.getByText(/Chưa xác định được đợt hiện tại/)).toBeVisible();
   expect(reads).toEqual([]);
-  await panel.getByRole("button", { name: "Lịch sử hội thoại của cụm" }).click();
+  await panel.getByRole("button", { name: "Lịch sử trò chuyện" }).click();
+  await panel.getByRole("button", { name: /Lịch sử cũ/ }).click();
   await expect(panel.getByText("Hội thoại được lưu trước khi tách đợt")).toBeVisible();
   await expect(panel.getByRole("button", { name: "Gửi câu hỏi" })).toHaveCount(0);
   expect([...new Set(reads)]).toEqual([null]);

@@ -41,7 +41,7 @@ export function ClusterDetailPage() {
   const { state, key: locationKey } = useLocation();
   const dashboardSearch = typeof state?.dashboardSearch === "string" ? state.dashboardSearch : "";
   const [showAllTraces, setShowAllTraces] = useState(false);
-  const [selection, setSelection] = useState<{ locationKey: string; episode: IncidentEpisode }>();
+  const [selection, setSelection] = useState<{ locationKey: string; episode?: IncidentEpisode; legacy?: boolean }>();
   const archived = selection?.locationKey === locationKey ? selection.episode : undefined;
   // A bell link can target this same cluster while an older episode is selected.
   useEffect(() => {
@@ -53,6 +53,11 @@ export function ClusterDetailPage() {
 
   const { data: cluster, isLoading, isError, error } = useCluster(id, { refetchIntervalMs: autoRefreshMs });
   const { data: history } = useClusterHistory(id, autoRefreshMs);
+  const picker = cluster && {
+    clusterId: cluster.cluster_id, current: cluster.incident ?? null, selected: archived,
+    refreshMs: autoRefreshMs,
+    onSelect: (episode?: IncidentEpisode) => setSelection({ locationKey, episode }),
+  };
 
   return (
     <AppShell title="Incident View" pageScroll>
@@ -82,9 +87,7 @@ export function ClusterDetailPage() {
             Đợt được thông báo đã kết thúc. Bạn đang xem đợt hiện tại của cụm.
           </p>
         )}
-        {cluster && <IncidentEpisodes key={cluster.cluster_id} clusterId={cluster.cluster_id}
-          current={cluster.incident ?? null} selected={archived} refreshMs={autoRefreshMs}
-          onSelect={(episode) => setSelection(episode ? { locationKey, episode } : undefined)} />}
+        {picker && <IncidentEpisodes key={picker.clusterId} {...picker} />}
 
         {cluster && archived && (
           <>
@@ -216,9 +219,10 @@ export function ClusterDetailPage() {
             <ClusterLogs key={cluster.cluster_id} cluster={cluster} refreshMs={autoRefreshMs} />
           </>
         )}
-        {cluster && <Suspense fallback={null}>
-          <AssistantPanel key={cluster.cluster_id} clusterId={cluster.cluster_id}
-            episode={archived ?? cluster.incident ?? undefined} archived={Boolean(archived)} />
+        {picker && <Suspense fallback={null}>
+          <AssistantPanel key={picker.clusterId} {...picker}
+            legacy={selection?.locationKey === locationKey && Boolean(selection.legacy)}
+            onLegacy={() => setSelection({ locationKey, episode: archived, legacy: true })} />
         </Suspense>}
       </div>
     </AppShell>
