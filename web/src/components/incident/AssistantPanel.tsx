@@ -18,6 +18,12 @@ const TOOL_LABELS: Record<string, string> = {
   list_active_clusters: "Đang kiểm tra các cụm khác đang bất thường…",
   get_trace: "Đang xem trace của đợt…",
 };
+const QUICK_PROMPTS = [
+  "Tóm tắt nguyên nhân gốc và bằng chứng chính của đợt lỗi này.",
+  "Kiểm tra trace có lỗi hoặc chậm nhất trong đợt này.",
+  "Xu hướng anomaly score của đợt này đang tăng hay giảm?",
+  "Đề xuất các bước kiểm tra và xử lý tiếp theo.",
+] as const;
 const FOLLOW_DISTANCE = 80;
 
 function MessageBubble({ message, episode, isStreaming = false }: {
@@ -235,9 +241,32 @@ function AssistantThread({ clusterId, episode, threads, readOnly, open }: {
         )}
 
         {!isLoading && !isError && messages.length === 0 && !pending && (
-          <p className="py-6 text-center text-sm text-muted-foreground">
-            {episodeId === undefined ? "Không có tin nhắn đã lưu theo cụm." : "Đợt này chưa có tin nhắn."}
-          </p>
+          <div className="space-y-3 py-6 text-center">
+            <p className="text-sm text-muted-foreground">
+              {episodeId === undefined ? "Không có tin nhắn đã lưu theo cụm." : "Đợt này chưa có tin nhắn."}
+            </p>
+            {!readOnly && episodeId && (
+              <div className="flex flex-wrap justify-center gap-2 px-1">
+                {QUICK_PROMPTS.map((prompt) => (
+                  <Button
+                    key={prompt}
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    className="h-auto max-w-full py-1.5 text-left text-xs whitespace-normal"
+                    disabled={composerDisabled}
+                    onClick={() => {
+                      if (composerDisabled) return;
+                      followTop.current = listRef.current?.scrollTop ?? 0;
+                      void threads.send(episodeId, prompt);
+                    }}
+                  >
+                    {prompt}
+                  </Button>
+                ))}
+              </div>
+            )}
+          </div>
         )}
 
         <div className="space-y-4 py-4">
@@ -252,11 +281,13 @@ function AssistantThread({ clusterId, episode, threads, readOnly, open }: {
           <div className="space-y-3">
             <MessageBubble isStreaming message={{ role: "user", content: turn.question, created_at: "" }} />
 
-            {turn.tool && (
+            {turn.tools.map((tool, index) => (
               <MessageBubble
-                isStreaming message={{ role: "tool", content: null, created_at: "", name: turn.tool }}
+                key={`${tool}-${index}`}
+                isStreaming={!turn.text && index === turn.tools.length - 1}
+                message={{ role: "tool", content: null, created_at: "", name: tool }}
               />
-            )}
+            ))}
             {turn.text && (
               <MessageBubble
                 isStreaming episode={episode}
@@ -284,6 +315,18 @@ function AssistantThread({ clusterId, episode, threads, readOnly, open }: {
             <p>{conflict ? "Đợt đã đóng hoặc đã thay đổi. Câu hỏi vẫn được giữ ở đợt này."
               : "AI Assistant chưa trả lời được câu hỏi này."}
               {!conflict && !readOnly && " Bạn có thể thử gửi lại."}</p>
+            {!conflict && !readOnly && draft.trim() && (
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                className="mt-2"
+                onClick={handleSend}
+                disabled={composerDisabled}
+              >
+                Gửi lại
+              </Button>
+            )}
           </div>
         )}
         {(conflict || readOnly) && draft && <p className="pb-3 text-sm whitespace-pre-wrap wrap-anywhere">Tin nháp: {draft}</p>}
