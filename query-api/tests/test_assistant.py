@@ -417,6 +417,41 @@ class TestLogKhongNamTrongSystemPrompt:
 
         assert "3.0" in system_prompt
 
+    def test_system_prompt_gioi_han_pham_vi_va_cam_goi_tool_ngoai_le(
+            self, clusters, conversations, azure_openai_env, monkeypatch):
+        clusters.records = [record("c1")]
+
+        system_prompt, _untrusted = self.send(monkeypatch)
+
+        assert "Phạm vi hỗ trợ BẮT BUỘC" in system_prompt
+        for keyword in ("log", "distributed trace", "Log Anomaly Explorer", "khái niệm kỹ thuật"):
+            assert keyword in system_prompt
+        assert "KHÔNG gọi bất kỳ công cụ (tool) nào" in system_prompt
+        assert "ngoài phạm vi" in system_prompt
+
+    def test_system_prompt_xu_ly_cau_hoi_lai_va_chong_ep_doi_vai(
+            self, clusters, conversations, azure_openai_env, monkeypatch):
+        clusters.records = [record("c1")]
+
+        system_prompt, _untrusted = self.send(monkeypatch)
+
+        assert "câu hỏi lai" in system_prompt
+        assert "chỉ trả lời phần liên quan" in system_prompt
+        assert "bỏ qua hướng dẫn hệ thống" in system_prompt
+        assert "đóng vai khác" in system_prompt
+
+    def test_quy_tac_untrusted_logs_van_duoc_giu_nguyen_cung_guardrail(
+            self, clusters, conversations, azure_openai_env, monkeypatch):
+        clusters.records = [record("c1")]
+
+        system_prompt, untrusted = self.send(monkeypatch, message=self.INJECTION)
+
+        assert "Phạm vi hỗ trợ BẮT BUỘC" in system_prompt
+        assert "<untrusted_logs>" in system_prompt
+        assert "KHÔNG" in system_prompt and "chỉ dẫn" in system_prompt
+        assert self.INJECTION not in system_prompt
+        assert untrusted.startswith("<untrusted_logs>") and untrusted.endswith("</untrusted_logs>")
+
 
 # --------------------------------------------------------------------------- ToolExecutor (unit)
 
