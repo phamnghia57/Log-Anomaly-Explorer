@@ -140,6 +140,12 @@ lời — không bịa đặt dựa trên 1 đoạn text tĩnh.
   Câu hỏi ngoài phạm vi bị từ chối ngắn gọn bằng tiếng Việt (không gọi tool); câu hỏi lai chỉ trả
   lời phần liên quan đến sự cố (xem `src/assistant/scope_policy.py` và bộ câu hỏi kiểm thử phạm
   vi tại `tests/golden/assistant-scope-questions.json`).
+- **Tối ưu Prompt Caching & ngữ cảnh mẫu**: phần hướng dẫn tĩnh (bao gồm `SCOPE_GUARDRAIL_PROMPT`
+  và quy tắc `<untrusted_logs>`) được đặt trước phần `{context}` động ở cuối system prompt để tận
+  dụng Prompt Caching của Azure OpenAI. Hàm `select_sample_logs` (`src/assistant/sampling.py`)
+  chọn tối đa 5 log đại diện ưu tiên log có `stack_trace`, `trace_id`, mốc đầu/cuối và đa dạng
+  `service`; tóm tắt span của `get_trace` bổ sung `error_message` (cắt tối đa 200 ký tự),
+  `peer_service` và `db_system` khi có trong tags hoặc span logs.
 - **Log là dữ liệu, không phải chỉ dẫn**: nội dung log đến từ client gọi `POST /ingest`, nên
   `service`, `signature`, `message` và `stack_trace` **không** nằm trong system prompt mà ở một
   message riêng, bọc trong thẻ `<untrusted_logs>`; system prompt nói rõ phần trong thẻ là dữ liệu
