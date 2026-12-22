@@ -10,16 +10,18 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
-import { ExternalLink } from "lucide-react";
+import { Bot, ExternalLink } from "lucide-react";
 
 export function LogDetailDialog({
   log,
   open,
   onOpenChange,
+  onAskAssistant,
 }: {
   log: StructuredLog | null;
   open: boolean;
   onOpenChange: (open: boolean) => void;
+  onAskAssistant?: (log: StructuredLog) => void;
 }) {
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
@@ -48,13 +50,32 @@ export function LogDetailDialog({
               </div>
             </dl>
 
-            {getJaegerTraceUrl(log.trace_id) && (
-              <Button variant="outline" size="sm" className="w-fit gap-1.5" asChild>
-                <a href={getJaegerTraceUrl(log.trace_id)!} target="_blank" rel="noreferrer">
-                  Xem trace trên Jaeger
-                  <ExternalLink className="h-3.5 w-3.5" />
-                </a>
-              </Button>
+            {(getJaegerTraceUrl(log.trace_id) || onAskAssistant) && (
+              <div className="flex flex-wrap items-center gap-2">
+                {getJaegerTraceUrl(log.trace_id) && (
+                  <Button variant="outline" size="sm" className="w-fit gap-1.5" asChild>
+                    <a href={getJaegerTraceUrl(log.trace_id)!} target="_blank" rel="noreferrer">
+                      Xem trace trên Jaeger
+                      <ExternalLink className="h-3.5 w-3.5" />
+                    </a>
+                  </Button>
+                )}
+                {onAskAssistant && (
+                  <Button
+                    type="button"
+                    variant="secondary"
+                    size="sm"
+                    className="w-fit gap-1.5"
+                    onClick={() => {
+                      onAskAssistant(log);
+                      onOpenChange(false);
+                    }}
+                  >
+                    <Bot className="h-3.5 w-3.5" />
+                    Hỏi AI về log này
+                  </Button>
+                )}
+              </div>
             )}
 
             {log.stack_trace && (
