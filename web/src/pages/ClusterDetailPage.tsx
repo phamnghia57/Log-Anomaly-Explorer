@@ -1,4 +1,4 @@
-import { Suspense, lazy, useEffect, useState } from "react";
+import { Suspense, lazy, useEffect, useRef, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { Link, useLocation, useNavigate, useParams } from "react-router-dom";
 import { useCluster, useClusterHistory } from "@/lib/queries";
@@ -16,6 +16,7 @@ import { IncidentEpisodes } from "@/components/incident/IncidentEpisodes";
 import { IncidentEvidence } from "@/components/incident/IncidentEvidence";
 import { IncidentRefreshBar } from "@/components/incident/IncidentRefreshBar";
 import { IncidentTimeline } from "@/components/incident/IncidentTimeline";
+import { buildLogAssistantPrompt } from "@/components/incident/log-assistant-prompt";
 import { Badge } from "@/components/ui/badge";
 import { Card, CardContent } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
@@ -44,6 +45,8 @@ export function ClusterDetailPage() {
   const dashboardSearch = typeof state?.dashboardSearch === "string" ? state.dashboardSearch : "";
   const [showAllTraces, setShowAllTraces] = useState(false);
   const [selection, setSelection] = useState<{ locationKey: string; episode?: IncidentEpisode; legacy?: boolean }>();
+  const askSeq = useRef(0);
+  const [askRequest, setAskRequest] = useState<{ id: number; prompt: string } | null>(null);
   const archived = selection?.locationKey === locationKey ? selection.episode : undefined;
   // A bell link can target this same cluster while an older episode is selected.
   useEffect(() => {
@@ -246,11 +249,22 @@ export function ClusterDetailPage() {
               </div>
             )}
 
-            <ClusterLogs key={cluster.cluster_id} cluster={cluster} refreshMs={autoRefreshMs} />
+            <ClusterLogs
+              key={cluster.cluster_id}
+              cluster={cluster}
+              refreshMs={autoRefreshMs}
+              onAskAssistant={cluster.incident && cluster.incident.status !== "resolved"
+                ? (log) => {
+                    setSelection((prev) => (prev?.legacy ? { locationKey, episode: undefined } : prev));
+                    setAskRequest({ id: ++askSeq.current, prompt: buildLogAssistantPrompt(log) });
+                  }
+                : undefined}
+            />
           </>
         )}
         {picker && <Suspense fallback={null}>
           <AssistantPanel key={picker.clusterId} {...picker}
+            askRequest={askRequest}
             legacy={selection?.locationKey === locationKey && Boolean(selection.legacy)}
             onLegacy={() => setSelection({ locationKey, episode: archived, legacy: true })} />
         </Suspense>}

@@ -1,5 +1,5 @@
-import { Suspense, lazy } from "react";
-import { useSearchParams } from "react-router-dom";
+import { Suspense, lazy, useEffect } from "react";
+import { useLocation, useSearchParams } from "react-router-dom";
 import { format } from "date-fns";
 import { useSearchLogs, useSearchAggregations } from "@/lib/queries";
 import { AppShell } from "@/components/layout/AppShell";
@@ -43,7 +43,14 @@ function dateForSearch(value: string | undefined) {
 }
 
 export function SearchPage() {
+  const location = useLocation();
   const [urlParams, setUrlParams] = useSearchParams();
+  useEffect(() => {
+    if ((location.state as { focusSearch?: boolean } | null)?.focusSearch) {
+      const input = document.getElementById("q");
+      if (input instanceof HTMLInputElement) input.focus();
+    }
+  }, [location.key, location.state]);
   // URL la nguon duy nhat cua bo loc va trang: tai lai, chia se link va nut Back deu giu nguyen.
   const params = readFilters(urlParams);
   const page = Math.min(Math.max(Math.trunc(Number(urlParams.get("page"))) || 1, 1), MAX_RESULTS / PAGE_SIZE);
