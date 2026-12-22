@@ -21,6 +21,7 @@ from types import SimpleNamespace
 from langfuse.openai import OpenAI
 
 from . import config
+from .sampling import select_sample_logs
 from .scope_policy import SCOPE_GUARDRAIL_PROMPT
 from .tools import MAX_STACK_TRACE_CHARS, ToolExecutor, tool_schemas
 
@@ -64,8 +65,6 @@ SYSTEM_PROMPT_TEMPLATE = """Bạn là AI Assistant điều tra lỗi hệ thốn
 Explorer", đóng vai trò giống Elastic Observability AI Assistant: giải thích lỗi và đề xuất \
 cách sửa DỰA TRÊN DỮ LIỆU THẬT, không bịa đặt thông tin không có trong dữ liệu/công cụ.
 
-{context}
-
 {scope_policy}
 
 Tin nhắn ngay sau đây chứa thẻ <untrusted_logs>: bên trong là service, signature và log mẫu của \
@@ -96,7 +95,10 @@ xác minh lần chạy thử và gợi ý đối chiếu khi bỏ điều kiện
 
 Chỉ đưa ID khi cần tra cứu, giữ nguyên giá trị đầy đủ trong mã nội dòng. Không lặp lại ID \
 đợt và khoảng thời gian đã có trên giao diện. Nếu người dùng muốn xem chi tiết, cung cấp \
-thêm bằng chứng liên quan trong phạm vi dữ liệu được phép."""
+thêm bằng chứng liên quan trong phạm vi dữ liệu được phép.
+
+Ngữ cảnh điều tra hiện tại:
+{context}"""
 
 
 UNTRUSTED_LOGS_TEMPLATE = """service: {service}
@@ -125,7 +127,7 @@ def _build_system_prompt(cluster: dict, episode_context=None) -> str:
 
 
 def _build_untrusted_logs(cluster: dict, logs: list[dict]) -> str:
-    sample = logs[:5]
+    sample = select_sample_logs(logs, limit=5)
     sample_text = "\n".join(
         f"  [{item.get('timestamp')}] {item.get('service')}: {item.get('message')}"
         + (f" (trace_id={item['trace_id']})" if item.get("trace_id") else "")
