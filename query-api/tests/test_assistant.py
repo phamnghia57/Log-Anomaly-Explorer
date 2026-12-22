@@ -598,6 +598,49 @@ class TestToolExecutor:
         assert result["span_count"] == assistant_tools.MAX_TRACE_SPANS + 10
         assert len(result["spans"]) == assistant_tools.MAX_TRACE_SPANS
 
+    def test_get_trace_trich_xuat_error_message_peer_service_va_db_system_tu_tags(self, monkeypatch):
+        monkeypatch.setattr(assistant_config, "JAEGER_QUERY_URL", "http://jaeger:16686")
+        payload = jaeger_trace(span_count=1)
+        long_msg = "E" * (assistant_tools.MAX_SPAN_ERROR_CHARS + 50)
+        payload["data"][0]["spans"][0]["tags"] = [
+            {"key": "otel.status_code", "value": "ERROR"},
+            {"key": "otel.status_description", "value": long_msg},
+            {"key": "peer.service", "value": "payment-db"},
+            {"key": "db.system", "value": "postgresql"},
+        ]
+        monkeypatch.setattr(assistant_tools.httpx, "get",
+                            lambda *a, **kw: FakeJaegerResponse(payload=payload))
+        executor = assistant_tools.ToolExecutor(store=None, cluster_store=None, cluster_id="c1")
+
+        span = executor.run("get_trace", {"trace_id": "a" * 32})["spans"][0]
+
+        assert span["error"] is True
+        assert span["error_message"] == "E" * assistant_tools.MAX_SPAN_ERROR_CHARS
+        assert span["peer_service"] == "payment-db"
+        assert span["db_system"] == "postgresql"
+
+    def test_get_trace_fallback_error_message_tu_span_logs(self, monkeypatch):
+        monkeypatch.setattr(assistant_config, "JAEGER_QUERY_URL", "http://jaeger:16686")
+        payload = jaeger_trace(span_count=1)
+        payload["data"][0]["spans"][0]["tags"] = [
+            {"key": "error", "value": True},
+            {"key": "net.peer.name", "value": "redis-cache"},
+        ]
+        payload["data"][0]["spans"][0]["logs"] = [
+            {"fields": [{"key": "event", "value": "exception"},
+                        {"key": "exception.message", "value": "Connection timed out"}]},
+        ]
+        monkeypatch.setattr(assistant_tools.httpx, "get",
+                            lambda *a, **kw: FakeJaegerResponse(payload=payload))
+        executor = assistant_tools.ToolExecutor(store=None, cluster_store=None, cluster_id="c1")
+
+        span = executor.run("get_trace", {"trace_id": "a" * 32})["spans"][0]
+
+        assert span["error"] is True
+        assert span["error_message"] == "Connection timed out"
+        assert span["peer_service"] == "redis-cache"
+        assert "db_system" not in span
+
     def test_loi_trong_tool_duoc_boc_thanh_error_khong_lam_vo_chat(self):
         class BoomStore:
             def search_with_total(self, **_kw):

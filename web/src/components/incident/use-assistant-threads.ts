@@ -4,7 +4,7 @@ import { streamAssistantMessage } from "@/lib/api";
 import { ApiError } from "@/lib/api-base";
 import { assistantConversationKey } from "@/lib/queries";
 
-type Turn = { question: string; text: string; tool?: string };
+type Turn = { question: string; text: string; tools: string[] };
 type Thread = { draft: string; turn?: Turn; error?: Error };
 const emptyThread: Thread = { draft: "" };
 
@@ -35,13 +35,17 @@ export function useAssistantThreads(clusterId: string) {
     const controller = new AbortController();
     active.current.set(episodeId, controller);
     const isActive = () => active.current.get(episodeId) === controller;
-    update(episodeId, () => ({ draft: "", turn: { question, text: "" } }));
+    update(episodeId, () => ({ draft: "", turn: { question, text: "", tools: [] } }));
     try {
       const conversation = await streamAssistantMessage(clusterId, question, (event) => {
         if (!isActive()) return;
         update(episodeId, (thread) => !thread.turn ? thread : {
           ...thread,
-          turn: { ...thread.turn, text: thread.turn.text + (event.delta ?? ""), tool: event.tool ?? thread.turn.tool },
+          turn: {
+            ...thread.turn,
+            text: thread.turn.text + (event.delta ?? ""),
+            tools: event.tool ? [...thread.turn.tools, event.tool] : thread.turn.tools,
+          },
         });
       }, controller.signal, episodeId);
       if (!isActive()) return;

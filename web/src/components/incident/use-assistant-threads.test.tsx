@@ -81,4 +81,17 @@ describe("Assistant episode sessions", () => {
     expect(invalidate).toHaveBeenCalledWith({ queryKey: ["cluster", "c1"] });
     expect(invalidate).toHaveBeenCalledWith({ queryKey: ["incident-episodes", "c1"] });
   });
+
+  it("records multiple tool events in order during a streaming turn", async () => {
+    const { result } = setup();
+    act(() => { void result.current.send("c1:1", "investigate"); });
+    const req = requests.get("c1:1")!;
+    act(() => {
+      req.onEvent({ tool: "get_cluster_history" });
+      req.onEvent({ tool: "get_trace" });
+      req.onEvent({ delta: "Đã kiểm tra xong." });
+    });
+    expect(result.current.get("c1:1").turn?.tools).toEqual(["get_cluster_history", "get_trace"]);
+    expect(result.current.get("c1:1").turn?.text).toBe("Đã kiểm tra xong.");
+  });
 });
