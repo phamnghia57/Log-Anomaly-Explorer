@@ -1,4 +1,5 @@
 import { Suspense, lazy, useEffect, useState } from "react";
+import { useQueryClient } from "@tanstack/react-query";
 import { Link, useLocation, useNavigate, useParams } from "react-router-dom";
 import { useCluster, useClusterHistory } from "@/lib/queries";
 import { ownership } from "@/lib/incident-ownership";
@@ -13,6 +14,7 @@ import { ClusterLogs } from "@/components/incident/ClusterLogs";
 import { IncidentActions } from "@/components/incident/IncidentActions";
 import { IncidentEpisodes } from "@/components/incident/IncidentEpisodes";
 import { IncidentEvidence } from "@/components/incident/IncidentEvidence";
+import { IncidentRefreshBar } from "@/components/incident/IncidentRefreshBar";
 import { IncidentTimeline } from "@/components/incident/IncidentTimeline";
 import { Badge } from "@/components/ui/badge";
 import { Card, CardContent } from "@/components/ui/card";
@@ -50,9 +52,30 @@ export function ClusterDetailPage() {
 
   // Dung chung lua chon tu lam moi voi Dashboard (ke ca "Tat").
   const [autoRefreshMs] = useState(readAutoRefresh);
+  const queryClient = useQueryClient();
 
-  const { data: cluster, isLoading, isError, error } = useCluster(id, { refetchIntervalMs: autoRefreshMs });
-  const { data: history } = useClusterHistory(id, autoRefreshMs);
+  const {
+    data: cluster,
+    isLoading,
+    isFetching,
+    isError,
+    error,
+    dataUpdatedAt,
+    refetch,
+  } = useCluster(id, { refetchIntervalMs: autoRefreshMs });
+  const {
+    data: history,
+    isFetching: isHistoryFetching,
+    refetch: refetchHistory,
+  } = useClusterHistory(id, autoRefreshMs);
+  const handleRefresh = () => {
+    void refetch();
+    void refetchHistory();
+    if (id) {
+      void queryClient.invalidateQueries({ queryKey: ["incident-episodes", id] });
+      void queryClient.invalidateQueries({ queryKey: ["incident-evidence", id] });
+    }
+  };
   const picker = cluster && {
     clusterId: cluster.cluster_id, current: cluster.incident ?? null, selected: archived,
     refreshMs: autoRefreshMs,
@@ -62,12 +85,19 @@ export function ClusterDetailPage() {
   return (
     <AppShell title="Incident View" pageScroll>
       <div className="space-y-6 pb-16">
-        <Button variant="ghost" size="sm" asChild className="-ml-2 gap-1.5">
-          <Link to={{ pathname: "/", search: dashboardSearch }}>
-            <ArrowLeft className="h-4 w-4" />
-            Về danh sách cụm
-          </Link>
-        </Button>
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <Button variant="ghost" size="sm" asChild className="-ml-2 gap-1.5">
+            <Link to={{ pathname: "/", search: dashboardSearch }}>
+              <ArrowLeft className="h-4 w-4" />
+              Về danh sách cụm
+            </Link>
+          </Button>
+          <IncidentRefreshBar
+            updatedAt={dataUpdatedAt}
+            isFetching={isFetching || isHistoryFetching}
+            onRefresh={handleRefresh}
+          />
+        </div>
 
         {isLoading && (
           <div className="space-y-3">
