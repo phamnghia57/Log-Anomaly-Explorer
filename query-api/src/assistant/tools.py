@@ -28,6 +28,7 @@ DEFAULT_SEARCH_WINDOW_HOURS = 24
 # (system prompt va ket qua tool) - phan dau da du de nhan ra nguyen nhan, giu
 # nguyen ca cai chi lam phinh token va cham vong goi model tiep theo.
 MAX_STACK_TRACE_CHARS = 500
+MAX_SPAN_ERROR_CHARS = 200
 MAX_TRACE_SPANS = 50
 _TRACE_ID_PATTERN = re.compile(r"^[0-9a-fA-F]{1,32}$")
 TRACE_NOT_FOUND_HINT = (
@@ -127,6 +128,32 @@ _CLUSTER_SUMMARY_FIELDS = ("cluster_id", "signature", "score", "status", "last_s
 _LOG_SUMMARY_FIELDS = ("timestamp", "service", "level", "message", "trace_id")
 
 
+def _first_non_empty(mapping: dict, keys: tuple[str, ...]) -> str | None:
+    for key in keys:
+        value = mapping.get(key)
+        if isinstance(value, str):
+            text = value.strip()
+            if text:
+                return text
+    return None
+
+
+def _span_error_message(tags: dict, span_logs: list[dict]) -> str | None:
+    message = _first_non_empty(
+        tags, ("otel.status_description", "error.message", "exception.message"),
+    )
+    if message is None:
+        for entry in span_logs:
+            fields = {
+                field.get("key"): field.get("value")
+                for field in (entry.get("fields") or [])
+            }
+            message = _first_non_empty(fields, ("exception.message", "message", "error.object"))
+            if message is not None:
+                break
+    return message[:MAX_SPAN_ERROR_CHARS] if message is not None else None
+
+
 def _span_summary(span: dict, processes: dict) -> dict:
     tags = {tag.get("key"): tag.get("value") for tag in span.get("tags") or []}
     summary = {
@@ -138,6 +165,15 @@ def _span_summary(span: dict, processes: dict) -> dict:
         summary["error"] = True
     if "http.status_code" in tags:
         summary["http_status"] = tags["http.status_code"]
+    error_message = _span_error_message(tags, span.get("logs") or [])
+    if error_message is not None:
+        summary["error_message"] = error_message
+    peer_service = _first_non_empty(tags, ("peer.service", "net.peer.name"))
+    if peer_service is not None:
+        summary["peer_service"] = peer_service
+    db_system = _first_non_empty(tags, ("db.system",))
+    if db_system is not None:
+        summary["db_system"] = db_system
     return summary
 
 
