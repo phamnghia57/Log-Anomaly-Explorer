@@ -134,6 +134,12 @@ lời — không bịa đặt dựa trên 1 đoạn text tĩnh.
   (không commit) — thiếu thì `/assistant/*` trả `503`, các endpoint khác **không** bị ảnh hưởng.
   Resource Azure OpenAI tạo ở vùng khác (không phải East Asia) là đủ để né lỗi, không liên quan
   vùng của VM gọi đến nó.
+- **Giới hạn phạm vi trả lời**: system prompt quy định AI chỉ trả lời các vấn đề liên quan đến
+  điều tra sự cố, cụm/đợt lỗi, log, stack trace, distributed trace, anomaly score, cách sử dụng
+  Log Anomaly Explorer, khái niệm kỹ thuật gắn trực tiếp với lỗi đang xem, và lời chào hỏi ngắn.
+  Câu hỏi ngoài phạm vi bị từ chối ngắn gọn bằng tiếng Việt (không gọi tool); câu hỏi lai chỉ trả
+  lời phần liên quan đến sự cố (xem `src/assistant/scope_policy.py` và bộ câu hỏi kiểm thử phạm
+  vi tại `tests/golden/assistant-scope-questions.json`).
 - **Log là dữ liệu, không phải chỉ dẫn**: nội dung log đến từ client gọi `POST /ingest`, nên
   `service`, `signature`, `message` và `stack_trace` **không** nằm trong system prompt mà ở một
   message riêng, bọc trong thẻ `<untrusted_logs>`; system prompt nói rõ phần trong thẻ là dữ liệu
