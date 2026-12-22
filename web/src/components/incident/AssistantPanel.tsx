@@ -1,6 +1,7 @@
-import { useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { Bot, History, Loader2, Maximize2, Minimize2, Minus, Search, Square } from "lucide-react";
+import { useGlobalShortcuts } from "@/hooks/use-global-shortcuts";
 import {
   submitAssistantFeedback,
   type AssistantFeedbackRating,
@@ -102,8 +103,10 @@ function EpisodeWindow({ episode }: { episode: IncidentEpisode }) {
   );
 }
 
-export function AssistantPanel({ legacy, onLegacy, ...picker }: EpisodePickerProps & {
-  legacy: boolean; onLegacy: () => void;
+export function AssistantPanel({ legacy, onLegacy, askRequest, ...picker }: EpisodePickerProps & {
+  legacy: boolean;
+  onLegacy: () => void;
+  askRequest?: { id: number; prompt: string } | null;
 }) {
   const { clusterId, current, selected } = picker;
   const archived = Boolean(selected);
@@ -121,7 +124,36 @@ export function AssistantPanel({ legacy, onLegacy, ...picker }: EpisodePickerPro
   const open = view === "open";
   const launcher = useRef<HTMLButtonElement>(null);
   const panel = useRef<HTMLElement>(null);
+  const lastAskId = useRef<number | null>(null);
   const minimize = () => { setHistoryOpen(false); setView("minimized"); };
+  useGlobalShortcuts({
+    onToggleAssistant: () => setView((currentView) => (currentView === "open" ? "minimized" : "open")),
+  });
+  useEffect(() => {
+    if (!open) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== "Escape" || event.defaultPrevented) return;
+      if (document.querySelector('[role="dialog"][data-state="open"]')) return;
+      if (historyOpen) {
+        setHistoryOpen(false);
+        historyButton.current?.focus({ preventScroll: true });
+      } else {
+        setHistoryOpen(false);
+        setView("minimized");
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [open, historyOpen]);
+  useEffect(() => {
+    if (!askRequest || askRequest.id === lastAskId.current) return;
+    lastAskId.current = askRequest.id;
+    setHistoryOpen(false);
+    setView("open");
+    if (!legacy && !archived && episode?.status !== "resolved" && episodeId) {
+      threads.setDraft(episodeId, askRequest.prompt);
+    }
+  }, [askRequest, episodeId, legacy, archived, episode?.status, threads]);
   useLayoutEffect(() => {
     if (view === "open") panel.current?.focus({ preventScroll: true });
     if (view === "minimized") launcher.current?.focus({ preventScroll: true });
@@ -130,7 +162,7 @@ export function AssistantPanel({ legacy, onLegacy, ...picker }: EpisodePickerPro
   // Keep the active thread mounted when minimized so reading position and streams survive.
   return createPortal(<>
     {!open && (
-      <Button ref={launcher} type="button" size="icon" title="Mở AI Assistant" aria-label="Mở AI Assistant"
+      <Button ref={launcher} type="button" size="icon" title="Mở AI Assistant (Alt+A)" aria-label="Mở AI Assistant"
         className="fixed right-4 bottom-4 z-30 size-12 rounded-full border border-border shadow-lg sm:right-6 sm:bottom-6"
         onClick={() => setView("open")}>
         <Bot className="size-6" />
@@ -139,12 +171,6 @@ export function AssistantPanel({ legacy, onLegacy, ...picker }: EpisodePickerPro
     )}
     {view !== "initial" && (
       <section ref={panel} aria-labelledby="assistant-heading" tabIndex={-1}
-        onKeyDown={(event) => {
-          if (event.key === "Escape" && !event.defaultPrevented) {
-            if (historyOpen) closeHistory();
-            else minimize();
-          }
-        }}
         className={`fixed right-2 bottom-2 z-30 flex-col overflow-hidden rounded-2xl border bg-card text-card-foreground shadow-2xl outline-none sm:right-6 sm:bottom-6 sm:max-h-[calc(100dvh-3rem)] ${
           expanded
             ? "h-[min(52rem,calc(100dvh-2rem))] w-[min(48rem,calc(100vw-2rem))]"
