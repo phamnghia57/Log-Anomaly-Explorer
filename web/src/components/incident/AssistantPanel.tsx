@@ -1,7 +1,12 @@
 import { useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { Bot, History, Loader2, Minus, Search, Send, Square } from "lucide-react";
-import type { AssistantMessage, IncidentEpisode } from "@/lib/api";
+import { Bot, History, Loader2, Minus, Search, Send, Square, ThumbsDown, ThumbsUp } from "lucide-react";
+import {
+  submitAssistantFeedback,
+  type AssistantFeedbackRating,
+  type AssistantMessage,
+  type IncidentEpisode,
+} from "@/lib/api";
 import { ApiError } from "@/lib/api-base";
 import { formatDateTime } from "@/lib/format";
 import { useAssistantConversation } from "@/lib/queries";
@@ -26,8 +31,13 @@ const QUICK_PROMPTS = [
 ] as const;
 const FOLLOW_DISTANCE = 80;
 
-function MessageBubble({ message, episode, isStreaming = false }: {
-  message: AssistantMessage; episode?: IncidentEpisode; isStreaming?: boolean;
+function MessageBubble({ message, episode, isStreaming = false, rating, feedbackPending = false, onFeedback }: {
+  message: AssistantMessage;
+  episode?: IncidentEpisode;
+  isStreaming?: boolean;
+  rating?: AssistantFeedbackRating;
+  feedbackPending?: boolean;
+  onFeedback?: (rating: AssistantFeedbackRating) => void;
 }) {
   if (message.role === "tool") {
     const label = TOOL_LABELS[message.name ?? ""] ?? "Đang tra cứu…";
@@ -60,10 +70,40 @@ function MessageBubble({ message, episode, isStreaming = false }: {
         {isUser ? message.content : <AssistantAnswer content={message.content} episode={episode} />}
       </div>
       {!isStreaming && (
-        <p className={`mt-1 text-xs text-muted-foreground tabular-nums ${isUser ? "text-right" : ""}`}>
-          {createdAt && Number.isFinite(Date.parse(createdAt))
-            ? <time dateTime={createdAt}>{formatDateTime(createdAt)}</time> : "Không rõ thời điểm"}
-        </p>
+        <div className={`mt-1 flex items-center gap-1.5 text-xs text-muted-foreground tabular-nums ${isUser ? "justify-end" : ""}`}>
+          <p>
+            {createdAt && Number.isFinite(Date.parse(createdAt))
+              ? <time dateTime={createdAt}>{formatDateTime(createdAt)}</time> : "Không rõ thời điểm"}
+          </p>
+          {!isUser && onFeedback && (
+            <div className="ml-1 flex items-center gap-0.5">
+              <Button
+                type="button"
+                variant="ghost"
+                size="icon"
+                className={`size-6 ${rating === "up" ? "text-primary bg-primary/10" : "text-muted-foreground"}`}
+                aria-label="Đánh giá hữu ích"
+                aria-pressed={rating === "up"}
+                disabled={feedbackPending}
+                onClick={() => onFeedback("up")}
+              >
+                <ThumbsUp className="size-3.5" />
+              </Button>
+              <Button
+                type="button"
+                variant="ghost"
+                size="icon"
+                className={`size-6 ${rating === "down" ? "text-destructive bg-destructive/10" : "text-muted-foreground"}`}
+                aria-label="Đánh giá chưa chính xác"
+                aria-pressed={rating === "down"}
+                disabled={feedbackPending}
+                onClick={() => onFeedback("down")}
+              >
+                <ThumbsDown className="size-3.5" />
+              </Button>
+            </div>
+          )}
+        </div>
       )}
     </div>
   );
@@ -199,8 +239,24 @@ function AssistantThread({ clusterId, episode, threads, readOnly, open }: {
   const followTop = useRef<number | null>(null);
   const messages = data?.messages ?? [];
   const conflict = error instanceof ApiError && error.status === 409;
+  const rateLimited = error instanceof ApiError && error.status === 429;
   const pending = Boolean(turn);
   const composerDisabled = pending || isLoading || isError || conflict;
+  const [ratings, setRatings] = useState<Record<number, AssistantFeedbackRating>>({});
+  const [feedbackPending, setFeedbackPending] = useState<Record<number, boolean>>({});
+
+  const handleFeedback = async (index: number, rating: AssistantFeedbackRating) => {
+    if (feedbackPending[index]) return;
+    setFeedbackPending((prev) => ({ ...prev, [index]: true }));
+    try {
+      await submitAssistantFeedback(clusterId, { message_index: index, rating }, episodeId);
+      setRatings((prev) => ({ ...prev, [index]: rating }));
+    } catch {
+      // Khong chan luong doc hoi thoai neu gui feedback tam that bai.
+    } finally {
+      setFeedbackPending((prev) => ({ ...prev, [index]: false }));
+    }
+  };
 
   useLayoutEffect(() => {
     const list = listRef.current;
@@ -273,7 +329,16 @@ function AssistantThread({ clusterId, episode, threads, readOnly, open }: {
           {messages.map((message, index) => (
             // Hoi thoai khong co id rieng tung message (xem contract) - dung
             // index la hop ly vi danh sach chi them vao cuoi, khong sap xep lai.
-            <MessageBubble key={index} message={message} episode={episode} />
+            <MessageBubble
+              key={index}
+              message={message}
+              episode={episode}
+              rating={ratings[index]}
+              feedbackPending={feedbackPending[index]}
+              onFeedback={message.role === "assistant" && message.content
+                ? (rating) => void handleFeedback(index, rating)
+                : undefined}
+            />
           ))}
         </div>
 
@@ -312,9 +377,12 @@ function AssistantThread({ clusterId, episode, threads, readOnly, open }: {
 
         {error && (
           <div role="alert" className="my-2 rounded-lg border border-destructive/30 bg-destructive/10 px-3 py-2 text-sm text-destructive">
-            <p>{conflict ? "Đợt đã đóng hoặc đã thay đổi. Câu hỏi vẫn được giữ ở đợt này."
-              : "AI Assistant chưa trả lời được câu hỏi này."}
-              {!conflict && !readOnly && " Bạn có thể thử gửi lại."}</p>
+            <p>{conflict
+              ? "Đợt đã đóng hoặc đã thay đổi. Câu hỏi vẫn được giữ ở đợt này."
+              : rateLimited
+                ? "Bạn đang gửi quá nhanh hoặc có yêu cầu khác đang chạy. Vui lòng đợi vài giây rồi thử lại."
+                : "AI Assistant chưa trả lời được câu hỏi này."}
+              {!conflict && !rateLimited && !readOnly && " Bạn có thể thử gửi lại."}</p>
             {!conflict && !readOnly && draft.trim() && (
               <Button
                 type="button"
