@@ -5,7 +5,7 @@ import { ChevronLeft, ChevronRight } from "lucide-react";
 import { LogTable } from "@/components/LogTable";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
-import type { ClusterRecord } from "@/lib/api";
+import type { ClusterRecord, StructuredLog } from "@/lib/api";
 import { CLUSTER_LOG_BATCH_SIZE, useCluster } from "@/lib/queries";
 
 const PAGE_SIZE = 10;
@@ -19,9 +19,10 @@ function sameLogList(first: ClusterRecord, batch: ClusterRecord) {
     && ids.every((id, index) => id === other[index]);
 }
 
-export function ClusterLogs({ cluster, refreshMs }: {
+export function ClusterLogs({ cluster, refreshMs, onAskAssistant }: {
   cluster: ClusterRecord;
   refreshMs: number | false;
+  onAskAssistant?: (log: StructuredLog) => void;
 }) {
   const navigate = useNavigate();
   const client = useQueryClient();
@@ -78,7 +79,8 @@ export function ClusterLogs({ cluster, refreshMs }: {
       ) : data ? (
         <LogTable logs={data.logs ?? []} pageScroll
           pagination={{ offset: start - batchOffset, limit: PAGE_SIZE }}
-          onTraceClick={(traceId) => navigate(`/search?trace_id=${encodeURIComponent(traceId)}`)} />
+          onTraceClick={(traceId) => navigate(`/search?trace_id=${encodeURIComponent(traceId)}`)}
+          onAskAssistant={onAskAssistant} />
       ) : batch.isError ? (
         <div role="alert" className="flex items-center gap-2 text-sm">
           Không tải được trang log.
