@@ -11,21 +11,27 @@ docs/architect/contracts/api-contract.md muc "AI Assistant".
 
 from __future__ import annotations
 
+import asyncio
+import inspect
 import json
 import logging
 import re
-from collections.abc import Iterator
+from collections.abc import AsyncIterator, Awaitable, Callable, Iterator
 from datetime import datetime, timezone
 from types import SimpleNamespace
 
-from langfuse.openai import OpenAI
+from langfuse.openai import AsyncOpenAI, OpenAI
 
 from . import config
+from .history import compact_old_tool_messages
 from .sampling import select_sample_logs
 from .scope_policy import SCOPE_GUARDRAIL_PROMPT
 from .tools import MAX_STACK_TRACE_CHARS, ToolExecutor, tool_schemas
 
 logger = logging.getLogger("query-api.assistant")
+
+_DEFAULT_OPENAI = OpenAI
+_DEFAULT_ASYNC_OPENAI = AsyncOpenAI
 
 # Client OpenAI dung lai giua cac request: moi lan khoi tao moi la 1 connection
 # pool httpx moi + 1 bat tay TLS moi + init lai wrapper Langfuse, cong vao do
@@ -33,6 +39,7 @@ logger = logging.getLogger("query-api.assistant")
 # chu khong chi config: test monkeypatch `service.OpenAI` thanh factory rieng o
 # tung test, cache chi theo config se tra ve client cua test truoc.
 _clients: dict[tuple, object] = {}
+_async_clients: dict[tuple, object] = {}
 
 
 def _get_client():
@@ -43,6 +50,19 @@ def _get_client():
     client = _clients.get(key)
     if client is None:
         client = _clients[key] = OpenAI(api_key=api_key, base_url=base_url, timeout=timeout)
+    return client
+
+
+def _get_async_client():
+    api_key = config.require_azure_openai_api_key()
+    base_url = config.azure_openai_v1_base_url()
+    timeout = config.AZURE_OPENAI_TIMEOUT_SECONDS
+    key = (AsyncOpenAI, api_key, base_url, timeout)
+    client = _async_clients.get(key)
+    if client is None:
+        client = _async_clients[key] = AsyncOpenAI(
+            api_key=api_key, base_url=base_url, timeout=timeout,
+        )
     return client
 
 # Ket qua lan goi Azure OpenAI GAN NHAT, giu trong bo nho process. Dung cho
@@ -156,11 +176,11 @@ def _trim_history(history: list[dict], limit: int) -> list[dict]:
     cua nguoi dung thi luon an toan.
     """
     if len(history) <= limit:
-        return history
+        return compact_old_tool_messages(history, config.MAX_OLD_TOOL_CONTENT_CHARS)
     trimmed = history[-limit:]
     for index, entry in enumerate(trimmed):
         if entry.get("role") == "user":
-            return trimmed[index:]
+            return compact_old_tool_messages(trimmed[index:], config.MAX_OLD_TOOL_CONTENT_CHARS)
     return []
 
 
@@ -337,4 +357,175 @@ def stream_chat_turn(
     # Langfuse cloud (khac vung voi VM) cong vao do tre cua MOI tin nhan chat,
     # trong khi SDK da tu gui nen theo batch + flush luc atexit. Danh doi: neu
     # process bi kill ngay sau khi tra loi thi trace cua luot do co the mat.
+    yield {"messages": new_messages}
+
+
+async def _close_response(response) -> None:
+    close = getattr(response, "close", None)
+    if callable(close):
+        result = close()
+        if inspect.isawaitable(result):
+            await result
+
+
+def _merge_stream_chunk(chunk, content: list[str], calls: dict[int, dict]) -> str | None:
+    if not chunk.choices:
+        return None
+    delta = chunk.choices[0].delta
+    for part in delta.tool_calls or []:
+        call = calls.setdefault(part.index, {"id": "", "name": "", "arguments": ""})
+        if part.id:
+            call["id"] = part.id
+        if part.function and part.function.name:
+            call["name"] = part.function.name
+        if part.function and part.function.arguments:
+            call["arguments"] += part.function.arguments
+    if delta.content:
+        content.append(delta.content)
+        return delta.content
+    return None
+
+
+def _finalize_stream_message(content: list[str], calls: dict[int, dict]):
+    return SimpleNamespace(
+        content="".join(content) or None,
+        tool_calls=[
+            SimpleNamespace(
+                id=call["id"],
+                function=SimpleNamespace(name=call["name"], arguments=call["arguments"]),
+            )
+            for _index, call in sorted(calls.items())
+        ] or None,
+    )
+
+
+async def astream_chat_turn(
+    *, cluster: dict, logs: list[dict], history: list[dict], user_message: str,
+    store, cluster_store, cluster_id: str, episode_context=None,
+    is_disconnected: Callable[[], Awaitable[bool]] | None = None,
+) -> AsyncIterator[dict]:
+    """Phien ban async cua `stream_chat_turn`: dong stream Azure OpenAI that
+    ngay khi client ngat ket noi (vd. bam 'Dung') va khong yield `messages`.
+    """
+    # Giu tuong thich voi test cu chi monkeypatch `service.OpenAI`.
+    if OpenAI is not _DEFAULT_OPENAI and AsyncOpenAI is _DEFAULT_ASYNC_OPENAI:
+        for event in stream_chat_turn(
+            cluster=cluster, logs=logs, history=history, user_message=user_message,
+            store=store, cluster_store=cluster_store, cluster_id=cluster_id,
+            stream=True, episode_context=episode_context,
+        ):
+            if is_disconnected is not None and await is_disconnected():
+                return
+            yield event
+        return
+
+    client = _get_async_client()
+    executor = ToolExecutor(
+        store=store, cluster_store=cluster_store,
+        cluster_id=cluster_id, episode_context=episode_context,
+    )
+    session_id = f"episode:{episode_context.episode_id}" if episode_context is not None else cluster_id
+
+    new_messages: list[dict] = [
+        {"role": "user", "content": user_message, "created_at": datetime.now(timezone.utc).isoformat()},
+    ]
+    openai_messages: list[dict] = [
+        {"role": "system", "content": _build_system_prompt(cluster, episode_context)},
+        {"role": "user", "content": _build_untrusted_logs(cluster, logs)},
+    ]
+    for entry in _trim_history(history, config.MAX_HISTORY_MESSAGES) + new_messages:
+        openai_messages.append(_to_openai_message(entry))
+
+    for round_index in range(config.MAX_TOOL_ROUNDS):
+        if is_disconnected is not None and await is_disconnected():
+            return
+        tools = {"tools": tool_schemas(episode_context=episode_context)} if round_index < config.MAX_TOOL_ROUNDS - 1 else {}
+        response = None
+        disconnected = False
+        cancelled = False
+        try:
+            response = await client.chat.completions.create(
+                model=config.AZURE_OPENAI_DEPLOYMENT,
+                messages=openai_messages,
+                **tools,
+                stream=True,
+                stream_options={"include_usage": True},
+                max_completion_tokens=config.MAX_OUTPUT_TOKENS,
+                reasoning_effort=config.ASSISTANT_REASONING_EFFORT,
+                metadata={
+                    "langfuse_tags": ["log-anomaly-explorer", "incident-assistant"],
+                    "langfuse_session_id": session_id,
+                },
+            )
+            content: list[str] = []
+            calls: dict[int, dict] = {}
+            async for chunk in response:
+                if is_disconnected is not None and await is_disconnected():
+                    disconnected = True
+                    break
+                delta_text = _merge_stream_chunk(chunk, content, calls)
+                if delta_text:
+                    yield {"delta": delta_text}
+            if disconnected:
+                return
+            message = _finalize_stream_message(content, calls)
+        except asyncio.CancelledError:
+            cancelled = True
+            raise
+        except Exception as exc:  # noqa: BLE001 - ghi nhan roi nem tiep cho router xu ly
+            _record_call(False, type(exc).__name__)
+            raise
+        finally:
+            if response is not None and (disconnected or cancelled):
+                await _close_response(response)
+        _record_call(True)
+
+        assistant_entry: dict = {
+            "role": "assistant",
+            "content": message.content,
+            "created_at": datetime.now(timezone.utc).isoformat(),
+        }
+        if message.tool_calls:
+            assistant_entry["tool_calls"] = [
+                {"id": tc.id, "name": tc.function.name, "arguments": tc.function.arguments}
+                for tc in message.tool_calls
+            ]
+        new_messages.append(assistant_entry)
+        openai_messages.append(_to_openai_message(assistant_entry))
+
+        if not message.tool_calls:
+            break
+
+        for tool_call in message.tool_calls:
+            if is_disconnected is not None and await is_disconnected():
+                return
+            yield {"tool": tool_call.function.name}
+            try:
+                arguments = json.loads(tool_call.function.arguments or "{}")
+            except json.JSONDecodeError:
+                arguments = {}
+            result = await asyncio.to_thread(executor.run, tool_call.function.name, arguments)
+            tool_entry = {
+                "role": "tool",
+                "tool_call_id": tool_call.id,
+                "name": tool_call.function.name,
+                "content": json.dumps(result, ensure_ascii=False),
+                "created_at": datetime.now(timezone.utc).isoformat(),
+            }
+            new_messages.append(tool_entry)
+            openai_messages.append(_to_openai_message(tool_entry))
+    else:
+        logger.warning(
+            "Assistant dat gioi han %s vong goi tool cho cum %s (round=%s)",
+            config.MAX_TOOL_ROUNDS, cluster_id, round_index,
+        )
+        new_messages.append({
+            "role": "assistant",
+            "content": "Đã đạt giới hạn số lần tra cứu cho 1 lượt hỏi - vui lòng hỏi cụ thể hơn "
+                       "hoặc tiếp tục ở tin nhắn sau.",
+            "created_at": datetime.now(timezone.utc).isoformat(),
+        })
+
+    if is_disconnected is not None and await is_disconnected():
+        return
     yield {"messages": new_messages}
