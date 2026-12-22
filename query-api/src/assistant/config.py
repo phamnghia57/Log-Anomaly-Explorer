@@ -90,6 +90,12 @@ MAX_OUTPUT_TOKENS = _positive_int("ASSISTANT_MAX_OUTPUT_TOKENS", 1200)
 # vi moi luot deu gui lai toan bo lich su nen chi phi token tang dan theo do
 # dai hoi thoai neu khong chan.
 MAX_HISTORY_MESSAGES = _positive_int("ASSISTANT_MAX_HISTORY_MESSAGES", 20)
+# Gioi han do dai noi dung tool cu (khong thuoc luot gan nhat) khi gui lai
+# len model de giam phinh token tu luot thu 3 tro di.
+MAX_OLD_TOOL_CONTENT_CHARS = _positive_int("ASSISTANT_MAX_OLD_TOOL_CONTENT_CHARS", 400)
+# Gioi han tan suat chat theo tung user (0 = tat/khong gioi han).
+ASSISTANT_RATE_LIMIT_PER_MINUTE = _nonnegative_int("ASSISTANT_RATE_LIMIT_PER_MINUTE", 20)
+ASSISTANT_MAX_CONCURRENT_PER_USER = _nonnegative_int("ASSISTANT_MAX_CONCURRENT_PER_USER", 2)
 # Retention cho index hoi thoai: khac `logs` (RETENTION_DAYS cua ingestion),
 # hoi thoai it va nho hon nhieu nen dung delete_by_query theo `updated_at`,
 # khong can tach index theo ngay. Interval = 0 -> tat job nen (dung cron).

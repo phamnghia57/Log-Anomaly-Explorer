@@ -162,7 +162,8 @@ export const loginAdmin = loginSession;
 
 // Client chi nhan cac duong dan Query API, khong nhan URL tuy y/URL Jaeger.
 type QueryPath = "/auth/profile" | "/search" | "/search/aggregations" | "/clusters" | `/clusters/${string}`
-  | `/assistant/clusters/${string}/conversation` | `/assistant/clusters/${string}/conversation/messages`;
+  | `/assistant/clusters/${string}/conversation` | `/assistant/clusters/${string}/conversation/messages`
+  | `/assistant/clusters/${string}/feedback`;
 
 // `consume` thay cho res.json() khi response khong phai JSON (vd. SSE cua
 // POST .../messages) - dung chung toan bo phan xu ly auth/401/loi mang o duoi
@@ -506,4 +507,26 @@ export async function streamAssistantMessage(
     (response) => readConversationStream(response, onEvent),
   );
   return validateConversation(body, clusterId, episodeId);
+}
+
+export type AssistantFeedbackRating = "up" | "down";
+
+export interface AssistantFeedbackResponse {
+  recorded: boolean;
+  langfuse_sent: boolean;
+  rating: AssistantFeedbackRating;
+}
+
+export function submitAssistantFeedback(
+  clusterId: string,
+  payload: { message_index: number; rating: AssistantFeedbackRating; comment?: string },
+  episodeId?: string,
+  signal?: AbortSignal,
+): Promise<AssistantFeedbackResponse> {
+  return queryJson<AssistantFeedbackResponse>(
+    `/assistant/clusters/${encodeURIComponent(clusterId)}/feedback`,
+    { episode_id: episodeId },
+    signal,
+    payload,
+  );
 }

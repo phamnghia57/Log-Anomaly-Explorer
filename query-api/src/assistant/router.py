@@ -6,8 +6,10 @@ trong main.py, vi day la du lieu log/stack trace noi bo va goi API OpenAI co phi
 
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
+from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.responses import StreamingResponse
@@ -19,7 +21,9 @@ from ..auth import current_profile
 from ..incident_evidence import collect_episode_samples
 from . import config
 from .episode_context import EpisodeContext
-from .service import last_call_status, run_chat_turn, stream_chat_turn
+from .feedback import submit_feedback
+from .rate_limit import default_rate_limiter
+from .service import astream_chat_turn, last_call_status, run_chat_turn, stream_chat_turn
 
 logger = logging.getLogger("query-api.assistant")
 
@@ -32,6 +36,12 @@ public_router = APIRouter(prefix="/assistant", tags=["assistant"])
 
 class ChatRequest(BaseModel):
     message: str = Field(min_length=1, max_length=4000)
+
+
+class FeedbackRequest(BaseModel):
+    message_index: int = Field(ge=0)
+    rating: Literal["up", "down"]
+    comment: str | None = Field(default=None, max_length=500)
 
 
 def _require_cluster_store(request: Request):
@@ -154,8 +164,34 @@ def _sse_events(repository, cluster_id: str, turn: dict, episode_id: str | None,
         yield _sse({"error": f"AI Assistant loi: {type(exc).__name__}"})
 
 
+async def _sse_events_async(
+    request: Request, repository, cluster_id: str, turn: dict,
+    episode_id: str | None, author: dict, user_key: str,
+):
+    """Stream SSE bat dong bo: huy luot goi LLM that va khong luu khi client ngat."""
+    try:
+        async for event in astream_chat_turn(**turn, is_disconnected=request.is_disconnected):
+            if "messages" not in event:
+                yield _sse(event)
+                continue
+            if await request.is_disconnected():
+                return
+            saved = await asyncio.to_thread(
+                _save_turn, repository, cluster_id, episode_id, event["messages"], author,
+            )
+            yield _sse({"conversation": saved})
+    except asyncio.CancelledError:
+        logger.info("Assistant stream da huy cho cum %s (user=%s)", cluster_id, user_key)
+        raise
+    except Exception as exc:  # noqa: BLE001 - giong nhanh JSON: khong lam sap service
+        logger.exception("Assistant chat (stream) that bai cho cum %s", cluster_id)
+        yield _sse({"error": f"AI Assistant loi: {type(exc).__name__}"})
+    finally:
+        default_rate_limiter.release(user_key)
+
+
 @router.post("/clusters/{cluster_id}/conversation/messages")
-def post_message(
+async def post_message(
     cluster_id: str, payload: ChatRequest, request: Request,
     author: dict = Depends(current_profile),
     episode_id: str | None = Query(None, min_length=1, max_length=128),
@@ -184,27 +220,45 @@ def post_message(
             detail="AI Assistant chua duoc cau hinh (thieu AZURE_OPENAI_API_KEY/AZURE_OPENAI_ENDPOINT)",
         ) from None
 
+    user_key = author.get("username") or "anonymous"
+    allowed, retry_after, reason = default_rate_limiter.acquire(user_key)
+    if not allowed:
+        detail = (
+            "Đang có quá nhiều yêu cầu AI Assistant chạy đồng thời. Vui lòng đợi vài giây."
+            if reason == "concurrent"
+            else "Bạn gửi câu hỏi quá nhanh. Vui lòng đợi một lát rồi thử lại."
+        )
+        raise HTTPException(
+            status_code=429,
+            detail=detail,
+            headers={"Retry-After": str(retry_after or 2)},
+        )
+
     store = request.app.state.store
-    repository = _require_conversation_repository(request)
-    if episode_id is None:
-        logs = store.get_logs((cluster.get("log_ids") or [])[:5])
-        context = None
-    else:
-        start, end = incidents.evidence_bounds(episode)
-        samples = collect_episode_samples(cluster_store, store, cluster_id, start, end)
-        context = EpisodeContext(episode_id, start, end, samples)
-        logs = samples.logs
-        cluster = {"cluster_id": cluster_id, "signature": episode.get("signature")}
+    try:
+        repository = _require_conversation_repository(request)
+        if episode_id is None:
+            logs = store.get_logs((cluster.get("log_ids") or [])[:5])
+            context = None
+        else:
+            start, end = incidents.evidence_bounds(episode)
+            samples = collect_episode_samples(cluster_store, store, cluster_id, start, end)
+            context = EpisodeContext(episode_id, start, end, samples)
+            logs = samples.logs
+            cluster = {"cluster_id": cluster_id, "signature": episode.get("signature")}
 
-    existing = repository.get(cluster_id, episode_id=episode_id)
-    history = existing["messages"] if existing else []
+        existing = repository.get(cluster_id, episode_id=episode_id)
+        history = existing["messages"] if existing else []
 
-    turn = dict(cluster=cluster, logs=logs, history=history, user_message=payload.message,
-                store=store, cluster_store=cluster_store, cluster_id=cluster_id, episode_context=context)
+        turn = dict(cluster=cluster, logs=logs, history=history, user_message=payload.message,
+                    store=store, cluster_store=cluster_store, cluster_id=cluster_id, episode_context=context)
+    except Exception:
+        default_rate_limiter.release(user_key)
+        raise
 
     if "text/event-stream" in request.headers.get("accept", ""):
         return StreamingResponse(
-            _sse_events(repository, cluster_id, turn, episode_id, author),
+            _sse_events_async(request, repository, cluster_id, turn, episode_id, author, user_key),
             media_type="text/event-stream",
             # Chan buffer cua proxy dung giua (xem deploy/Caddyfile) - buffer lai
             # thi stream ve mot cuc o cuoi, mat dung cai dang can.
@@ -212,11 +266,51 @@ def post_message(
         )
 
     try:
-        new_messages = run_chat_turn(**turn)
+        new_messages = await asyncio.to_thread(run_chat_turn, **turn)
     except StorageError:
         raise
     except Exception as exc:  # noqa: BLE001 - loi tu OpenAI/Langfuse khong duoc lam sap service
         logger.exception("Assistant chat that bai cho cum %s", cluster_id)
         raise HTTPException(status_code=502, detail=f"AI Assistant loi: {type(exc).__name__}") from None
+    finally:
+        default_rate_limiter.release(user_key)
 
     return _save_turn(repository, cluster_id, episode_id, new_messages, author)
+
+
+@router.post("/clusters/{cluster_id}/feedback")
+def post_feedback(
+    cluster_id: str,
+    payload: FeedbackRequest,
+    request: Request,
+    author: dict = Depends(current_profile),
+    episode_id: str | None = Query(None, min_length=1, max_length=128),
+):
+    """Ghi nhan danh gia 👍/👎 cho 1 cau tra loi cua AI Assistant (gui Langfuse Score)."""
+    cluster_store = _require_cluster_store(request)
+    cluster = _get_cluster_or_404(cluster_store, cluster_id)
+    if episode_id is not None:
+        _require_episode(_require_incident_repository(request), cluster, episode_id)
+
+    repository = _require_conversation_repository(request)
+    conversation = repository.get(cluster_id, episode_id=episode_id)
+    messages = conversation["messages"] if conversation else []
+    if (
+        payload.message_index >= len(messages)
+        or messages[payload.message_index].get("role") != "assistant"
+    ):
+        raise HTTPException(
+            status_code=400,
+            detail="message_index không trỏ tới câu trả lời của AI Assistant",
+        )
+
+    session_id = f"episode:{episode_id}" if episode_id is not None else cluster_id
+    return submit_feedback(
+        session_id=session_id,
+        cluster_id=cluster_id,
+        episode_id=episode_id,
+        message_index=payload.message_index,
+        rating=payload.rating,
+        username=author.get("username") or "unknown",
+        comment=payload.comment,
+    )

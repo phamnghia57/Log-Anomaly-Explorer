@@ -1,9 +1,10 @@
 import { Children, memo, useState, type ReactNode } from "react";
 import Markdown from "react-markdown";
-import { ChevronDown } from "lucide-react";
+import { ChevronDown, ExternalLink, Search } from "lucide-react";
+import { Link, useInRouterContext } from "react-router-dom";
 import { Popover } from "radix-ui";
 import { CopyValue } from "@/components/CopyValue";
-import type { IncidentEpisode } from "@/lib/api";
+import { getJaegerTraceUrl, type IncidentEpisode } from "@/lib/api";
 import { formatDateTime } from "@/lib/format";
 
 function assistantLink(url: string): string | undefined {
@@ -18,6 +19,10 @@ function assistantLink(url: string): string | undefined {
 export function ReferenceChip({ value, label }: { value: string; label: string }) {
   const short = value.includes("/") ? value.split("/").at(-1)
     : value.length > 14 ? `${value.slice(0, 6)}…${value.slice(-5)}` : value;
+  const isTraceId = /^[a-fA-F0-9]{32}$/.test(value);
+  const inRouter = useInRouterContext();
+  const searchHref = isTraceId ? `/search?trace_id=${encodeURIComponent(value)}` : null;
+  const jaegerUrl = isTraceId ? getJaegerTraceUrl(value) : null;
   return (
     <Popover.Root>
       <Popover.Trigger type="button" title={value} aria-label={`Xem ${label} ${short}`}
@@ -30,6 +35,25 @@ export function ReferenceChip({ value, label }: { value: string; label: string }
           <p className="font-medium">{label}</p>
           <p className="font-mono text-xs break-all select-all">{value}</p>
           <CopyValue value={value} label={label} />
+          {searchHref && (
+            <div className="flex flex-wrap items-center gap-3 border-t pt-2 text-xs">
+              {inRouter ? (
+                <Link to={searchHref} className="inline-flex items-center gap-1 font-medium text-primary hover:underline">
+                  <Search className="size-3" />Tìm log theo trace
+                </Link>
+              ) : (
+                <a href={searchHref} className="inline-flex items-center gap-1 font-medium text-primary hover:underline">
+                  <Search className="size-3" />Tìm log theo trace
+                </a>
+              )}
+              {jaegerUrl && (
+                <a href={jaegerUrl} target="_blank" rel="noreferrer"
+                  className="inline-flex items-center gap-1 font-medium text-primary hover:underline">
+                  <ExternalLink className="size-3" />Mở trên Jaeger
+                </a>
+              )}
+            </div>
+          )}
         </Popover.Content>
       </Popover.Portal>
     </Popover.Root>

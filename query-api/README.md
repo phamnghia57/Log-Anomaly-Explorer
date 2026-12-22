@@ -145,7 +145,18 @@ lời — không bịa đặt dựa trên 1 đoạn text tĩnh.
   dụng Prompt Caching của Azure OpenAI. Hàm `select_sample_logs` (`src/assistant/sampling.py`)
   chọn tối đa 5 log đại diện ưu tiên log có `stack_trace`, `trace_id`, mốc đầu/cuối và đa dạng
   `service`; tóm tắt span của `get_trace` bổ sung `error_message` (cắt tối đa 200 ký tự),
-  `peer_service` và `db_system` khi có trong tags hoặc span logs.
+  `peer_service` và `db_system` khi có trong tags hoặc span logs. Kết quả `tool` ở các lượt cũ
+  trong lịch sử được rút gọn theo `ASSISTANT_MAX_OLD_TOOL_CONTENT_CHARS` (mặc định 400,
+  `src/assistant/history.py`), đồng thời Jaeger tái sử dụng `httpx.Client` theo timeout.
+- **SSE bất đồng bộ & giới hạn tốc độ**: luồng SSE dùng `AsyncOpenAI` (`astream_chat_turn`)
+  để đóng stream thực sự ngay khi client ngắt kết nối (bấm "Dừng") và không lưu lượt đã hủy.
+  Endpoint chat giới hạn theo từng user qua `ASSISTANT_RATE_LIMIT_PER_MINUTE` (mặc định 20) và
+  `ASSISTANT_MAX_CONCURRENT_PER_USER` (mặc định 2), trả HTTP `429` kèm `Retry-After` khi vượt.
+- **Phản hồi người dùng & chấm Golden Set tự động**: `POST /assistant/clusters/{id}/feedback`
+  nhận đánh giá 👍/👎 (`rating: "up" | "down"`) và gửi score `assistant_feedback` idempotent về
+  Langfuse nếu đã cấu hình `LANGFUSE_PUBLIC_KEY`/`LANGFUSE_SECRET_KEY`. Script
+  `tests/golden/eval_assistant_golden.py` hỗ trợ chấm offline (`--input`) hoặc live (`--questions`
+  + `--cluster-id`) cho pass rate, kiểm tra rò rỉ tool ở câu ngoài phạm vi, `trace_id` bịa và độ trễ P50/P95.
 - **Log là dữ liệu, không phải chỉ dẫn**: nội dung log đến từ client gọi `POST /ingest`, nên
   `service`, `signature`, `message` và `stack_trace` **không** nằm trong system prompt mà ở một
   message riêng, bọc trong thẻ `<untrusted_logs>`; system prompt nói rõ phần trong thẻ là dữ liệu

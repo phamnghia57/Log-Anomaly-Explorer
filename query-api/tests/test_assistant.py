@@ -19,6 +19,7 @@ from fastapi.testclient import TestClient
 
 main = importlib.import_module("query-api.src.main")
 assistant_config = importlib.import_module("query-api.src.assistant.config")
+assistant_rate_limit = importlib.import_module("query-api.src.assistant.rate_limit")
 assistant_service = importlib.import_module("query-api.src.assistant.service")
 assistant_tools = importlib.import_module("query-api.src.assistant.tools")
 
@@ -75,7 +76,9 @@ def _reset_store(admin_auth):
     original_headers = client.headers.copy()
     client.headers.update(admin_auth)
     main.store._logs.clear()
+    assistant_rate_limit.default_rate_limiter.reset()
     yield
+    assistant_rate_limit.default_rate_limiter.reset()
     client.headers = original_headers
 
 
@@ -649,6 +652,17 @@ class TestToolExecutor:
         executor = assistant_tools.ToolExecutor(store=BoomStore(), cluster_store=None, cluster_id="c1")
         result = executor.run("search_related_logs", {})
         assert result["error"] == "RuntimeError: storage that bai"
+
+    def test_get_jaeger_client_dung_lai_connection_pool_theo_timeout(self):
+        assistant_tools.close_jaeger_clients()
+        try:
+            first = assistant_tools._get_jaeger_client(5)
+            second = assistant_tools._get_jaeger_client(5)
+            other = assistant_tools._get_jaeger_client(10)
+            assert first is second
+            assert other is not first
+        finally:
+            assistant_tools.close_jaeger_clients()
 
 
 # --------------------------------------------------------------------------- gioi han lich su hoi thoai
