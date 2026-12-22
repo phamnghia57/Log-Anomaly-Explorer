@@ -290,29 +290,36 @@ function AssistantThread({ clusterId, episode, threads, readOnly, open }: {
 
       </div>
 
-      {!readOnly && episodeId && <div className="flex shrink-0 items-center gap-2 border-t p-3">
-        <Input
-          aria-label="Câu hỏi cho AI Assistant" className="min-w-0 flex-1"
-          value={draft}
-          onChange={(event) => threads.setDraft(episodeId, event.target.value)}
-          onKeyDown={(event) => {
-            if (event.key === "Enter" && !event.shiftKey) {
-              event.preventDefault();
-              handleSend();
-            }
-          }}
-          placeholder="Hỏi về nguyên nhân, cách sửa…"
-          disabled={composerDisabled}
-        />
-        <Button
-          size="sm"
-          onClick={handleSend}
-          disabled={!draft.trim() || composerDisabled}
-          aria-label="Gửi câu hỏi"
-        >
-          <Send className="h-4 w-4" />
-        </Button>
-      </div>}
+      {!readOnly && episodeId && (
+        <div className="shrink-0 space-y-1.5 border-t p-3">
+          <div className="flex items-center gap-2">
+            <Input
+              aria-label="Câu hỏi cho AI Assistant" className="min-w-0 flex-1"
+              value={draft}
+              onChange={(event) => threads.setDraft(episodeId, event.target.value)}
+              onKeyDown={(event) => {
+                if (event.key === "Enter" && !event.shiftKey) {
+                  event.preventDefault();
+                  handleSend();
+                }
+              }}
+              placeholder="Hỏi về nguyên nhân, cách sửa…"
+              disabled={composerDisabled}
+            />
+            <Button
+              size="sm"
+              onClick={handleSend}
+              disabled={!draft.trim() || composerDisabled}
+              aria-label="Gửi câu hỏi"
+            >
+              <Send className="h-4 w-4" />
+            </Button>
+          </div>
+          <p className="text-xs text-muted-foreground">
+            AI chỉ hỗ trợ điều tra sự cố, log, trace và cách dùng Log Anomaly Explorer.
+          </p>
+        </div>
+      )}
     </div>
   );
 }
