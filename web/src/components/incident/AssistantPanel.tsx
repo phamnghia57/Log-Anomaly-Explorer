@@ -1,6 +1,6 @@
 import { useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { Bot, History, Loader2, Minus, Search, Send, Square, ThumbsDown, ThumbsUp } from "lucide-react";
+import { Bot, History, Loader2, Maximize2, Minimize2, Minus, Search, Square } from "lucide-react";
 import {
   submitAssistantFeedback,
   type AssistantFeedbackRating,
@@ -11,9 +11,10 @@ import { ApiError } from "@/lib/api-base";
 import { formatDateTime } from "@/lib/format";
 import { useAssistantConversation } from "@/lib/queries";
 import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
 import { Skeleton } from "@/components/ui/skeleton";
 import { AssistantAnswer, ReferenceChip } from "./AssistantAnswer";
+import { AssistantComposer } from "./AssistantComposer";
+import { AssistantFeedbackBar } from "./AssistantFeedbackBar";
 import { useAssistantThreads } from "./use-assistant-threads";
 import { EpisodePicker, type EpisodePickerProps } from "./IncidentEpisodes";
 
@@ -37,7 +38,7 @@ function MessageBubble({ message, episode, isStreaming = false, rating, feedback
   isStreaming?: boolean;
   rating?: AssistantFeedbackRating;
   feedbackPending?: boolean;
-  onFeedback?: (rating: AssistantFeedbackRating) => void;
+  onFeedback?: (rating: AssistantFeedbackRating, comment?: string) => void;
 }) {
   if (message.role === "tool") {
     const label = TOOL_LABELS[message.name ?? ""] ?? "Đang tra cứu…";
@@ -70,38 +71,18 @@ function MessageBubble({ message, episode, isStreaming = false, rating, feedback
         {isUser ? message.content : <AssistantAnswer content={message.content} episode={episode} />}
       </div>
       {!isStreaming && (
-        <div className={`mt-1 flex items-center gap-1.5 text-xs text-muted-foreground tabular-nums ${isUser ? "justify-end" : ""}`}>
-          <p>
+        <div className={`mt-1 flex flex-wrap items-start gap-1.5 text-xs text-muted-foreground tabular-nums ${isUser ? "justify-end" : ""}`}>
+          <p className="leading-6">
             {createdAt && Number.isFinite(Date.parse(createdAt))
               ? <time dateTime={createdAt}>{formatDateTime(createdAt)}</time> : "Không rõ thời điểm"}
           </p>
           {!isUser && onFeedback && (
-            <div className="ml-1 flex items-center gap-0.5">
-              <Button
-                type="button"
-                variant="ghost"
-                size="icon"
-                className={`size-6 ${rating === "up" ? "text-primary bg-primary/10" : "text-muted-foreground"}`}
-                aria-label="Đánh giá hữu ích"
-                aria-pressed={rating === "up"}
-                disabled={feedbackPending}
-                onClick={() => onFeedback("up")}
-              >
-                <ThumbsUp className="size-3.5" />
-              </Button>
-              <Button
-                type="button"
-                variant="ghost"
-                size="icon"
-                className={`size-6 ${rating === "down" ? "text-destructive bg-destructive/10" : "text-muted-foreground"}`}
-                aria-label="Đánh giá chưa chính xác"
-                aria-pressed={rating === "down"}
-                disabled={feedbackPending}
-                onClick={() => onFeedback("down")}
-              >
-                <ThumbsDown className="size-3.5" />
-              </Button>
-            </div>
+            <AssistantFeedbackBar
+              content={message.content}
+              rating={rating}
+              feedbackPending={feedbackPending}
+              onFeedback={onFeedback}
+            />
           )}
         </div>
       )}
@@ -136,6 +117,7 @@ export function AssistantPanel({ legacy, onLegacy, ...picker }: EpisodePickerPro
     historyButton.current?.focus({ preventScroll: true });
   }
   const [view, setView] = useState<"initial" | "open" | "minimized">("initial");
+  const [expanded, setExpanded] = useState(false);
   const open = view === "open";
   const launcher = useRef<HTMLButtonElement>(null);
   const panel = useRef<HTMLElement>(null);
@@ -163,7 +145,11 @@ export function AssistantPanel({ legacy, onLegacy, ...picker }: EpisodePickerPro
             else minimize();
           }
         }}
-        className={`fixed right-2 bottom-2 z-30 h-[min(42rem,calc(100dvh-1rem))] w-[min(30rem,calc(100vw-1rem))] flex-col overflow-hidden rounded-2xl border bg-card text-card-foreground shadow-2xl outline-none sm:right-6 sm:bottom-6 sm:max-h-[calc(100dvh-3rem)] ${open ? "flex" : "hidden"}`}>
+        className={`fixed right-2 bottom-2 z-30 flex-col overflow-hidden rounded-2xl border bg-card text-card-foreground shadow-2xl outline-none sm:right-6 sm:bottom-6 sm:max-h-[calc(100dvh-3rem)] ${
+          expanded
+            ? "h-[min(52rem,calc(100dvh-2rem))] w-[min(48rem,calc(100vw-2rem))]"
+            : "h-[min(42rem,calc(100dvh-1rem))] w-[min(30rem,calc(100vw-1rem))]"
+        } ${open ? "flex" : "hidden"}`}>
         <div className="shrink-0 space-y-2 border-b bg-muted/30 px-4 py-3">
           <div className="flex items-center gap-1.5">
             <h2 id="assistant-heading" className="mr-auto flex items-center gap-2 text-sm font-semibold">
@@ -174,6 +160,17 @@ export function AssistantPanel({ legacy, onLegacy, ...picker }: EpisodePickerPro
               aria-expanded={historyOpen} aria-label="Lịch sử trò chuyện"
               onClick={() => setHistoryOpen(!historyOpen)}>
               <History />Lịch sử
+            </Button>
+            <Button
+              type="button"
+              variant="ghost"
+              size="icon"
+              className="hidden sm:inline-flex"
+              aria-label={expanded ? "Thu gọn khung AI Assistant" : "Mở rộng khung AI Assistant"}
+              aria-pressed={expanded}
+              onClick={() => setExpanded(!expanded)}
+            >
+              {expanded ? <Minimize2 /> : <Maximize2 />}
             </Button>
             <Button type="button" variant="ghost" size="icon" aria-label="Thu nhỏ AI Assistant" onClick={minimize}>
               <Minus />
@@ -245,11 +242,14 @@ function AssistantThread({ clusterId, episode, threads, readOnly, open }: {
   const [ratings, setRatings] = useState<Record<number, AssistantFeedbackRating>>({});
   const [feedbackPending, setFeedbackPending] = useState<Record<number, boolean>>({});
 
-  const handleFeedback = async (index: number, rating: AssistantFeedbackRating) => {
+  const handleFeedback = async (index: number, rating: AssistantFeedbackRating, comment?: string) => {
     if (feedbackPending[index]) return;
     setFeedbackPending((prev) => ({ ...prev, [index]: true }));
     try {
-      await submitAssistantFeedback(clusterId, { message_index: index, rating }, episodeId);
+      const payload = comment
+        ? { message_index: index, rating, comment }
+        : { message_index: index, rating };
+      await submitAssistantFeedback(clusterId, payload, episodeId);
       setRatings((prev) => ({ ...prev, [index]: rating }));
     } catch {
       // Khong chan luong doc hoi thoai neu gui feedback tam that bai.
@@ -336,7 +336,7 @@ function AssistantThread({ clusterId, episode, threads, readOnly, open }: {
               rating={ratings[index]}
               feedbackPending={feedbackPending[index]}
               onFeedback={message.role === "assistant" && message.content
-                ? (rating) => void handleFeedback(index, rating)
+                ? (rating, comment) => void handleFeedback(index, rating, comment)
                 : undefined}
             />
           ))}
@@ -402,34 +402,12 @@ function AssistantThread({ clusterId, episode, threads, readOnly, open }: {
       </div>
 
       {!readOnly && episodeId && (
-        <div className="shrink-0 space-y-1.5 border-t p-3">
-          <div className="flex items-center gap-2">
-            <Input
-              aria-label="Câu hỏi cho AI Assistant" className="min-w-0 flex-1"
-              value={draft}
-              onChange={(event) => threads.setDraft(episodeId, event.target.value)}
-              onKeyDown={(event) => {
-                if (event.key === "Enter" && !event.shiftKey) {
-                  event.preventDefault();
-                  handleSend();
-                }
-              }}
-              placeholder="Hỏi về nguyên nhân, cách sửa…"
-              disabled={composerDisabled}
-            />
-            <Button
-              size="sm"
-              onClick={handleSend}
-              disabled={!draft.trim() || composerDisabled}
-              aria-label="Gửi câu hỏi"
-            >
-              <Send className="h-4 w-4" />
-            </Button>
-          </div>
-          <p className="text-xs text-muted-foreground">
-            AI chỉ hỗ trợ điều tra sự cố, log, trace và cách dùng Log Anomaly Explorer.
-          </p>
-        </div>
+        <AssistantComposer
+          value={draft}
+          disabled={composerDisabled}
+          onChange={(value) => threads.setDraft(episodeId, value)}
+          onSend={handleSend}
+        />
       )}
     </div>
   );
