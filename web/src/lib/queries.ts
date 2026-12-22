@@ -9,6 +9,7 @@ import {
   getClusterHistory,
   getIncidentEvidence,
   getClusteringHeartbeat,
+  getProfile,
   listAssignmentNotifications,
   listClusters,
   listClusterTriage,
@@ -28,6 +29,18 @@ export function useClusters(since?: string, refetchIntervalMs: number | false = 
     queryKey: ["clusters", since],
     queryFn: ({ signal }) => listClusters({ since }, signal),
     refetchInterval: refetchIntervalMs, // du lieu "song" - cum co the doi status/score giua cac lan clustering chay
+  });
+}
+
+export const profileKey = (sessionId?: string) => ["profile", sessionId] as const;
+
+export function useProfile(sessionId?: string) {
+  return useQuery({
+    queryKey: profileKey(sessionId),
+    queryFn: sessionId ? ({ signal }) => getProfile(signal) : skipToken,
+    staleTime: 60_000,
+    refetchOnWindowFocus: "always",
+    retry: false,
   });
 }
 
@@ -170,10 +183,11 @@ export function assistantConversationKey(clusterId: string, episodeId?: string) 
   return ["assistant-conversation", clusterId, episodeId === undefined ? "cluster" : "episode", episodeId] as const;
 }
 
-export function useAssistantConversation(clusterId: string, episodeId?: string) {
+export function useAssistantConversation(clusterId: string, episodeId?: string, follow = false) {
   return useQuery({
     queryKey: assistantConversationKey(clusterId, episodeId),
     queryFn: ({ signal }) => getAssistantConversation(clusterId, signal, episodeId),
     refetchOnMount: "always",
+    refetchInterval: follow ? 15_000 : false,
   });
 }

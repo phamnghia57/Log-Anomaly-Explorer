@@ -37,7 +37,7 @@ test("deep link returns after login, navigation works, and logout blocks history
   await page.getByRole("link", { name: "Dashboard", exact: true }).click();
   await expect(page.getByRole("heading", { name: "Dashboard", exact: true })).toBeVisible();
   await page.getByRole("button", { name: "Menu quản trị" }).click();
-  await expect(page.getByText("Tài khoản admin")).toBeVisible();
+  await expect(page.getByText("@test-admin · Quản trị viên")).toBeVisible();
   await page.screenshot({ path: testInfo.outputPath("admin-menu.png"), fullPage: true });
   await page.getByRole("menuitem", { name: "Đăng xuất" }).click();
   await expect(page).toHaveURL("/login");

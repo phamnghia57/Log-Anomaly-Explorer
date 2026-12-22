@@ -14,6 +14,7 @@ USER_MAPPING = {
     "dynamic": "strict",
     "properties": {
         "username": {"type": "keyword"},
+        "display_name": {"type": "keyword", "index": False, "doc_values": False},
         "password_hash": {"type": "keyword", "index": False, "doc_values": False},
         "role": {"type": "keyword"},
         "created_at": {"type": "date"},
@@ -54,15 +55,40 @@ class UserRepository:
             raise StorageError("cannot prepare users index") from None
 
     def get(self, username: str) -> dict | None:
+        record = self.get_record(username)
+        return record["_source"] if record else None
+
+    def get_record(self, username: str) -> dict | None:
         try:
             result = self.client.get(index=self.index, id=username, realtime=True)
-            return result["_source"] if result.get("found") else None
+            return result if result.get("found") else None
         except NotFoundError as exc:
             if exc.error == "index_not_found_exception":
                 raise StorageError("users index is missing") from None
             return None
         except Exception:
             raise StorageError("cannot read admin user") from None
+
+    def replace_password(self, record: dict, password: str) -> str:
+        """Only update the exact account revision whose password was verified."""
+        version = secrets.token_urlsafe(32)
+        try:
+            user = record["_source"]
+            self.client.index(index=self.index, id=user["username"],
+                              if_seq_no=record["_seq_no"], if_primary_term=record["_primary_term"],
+                              body={**user, "password_hash": hash_password(password), "auth_version": version})
+        except ConflictError:
+            raise
+        except Exception:
+            raise StorageError("cannot change password") from None
+        return version
+
+    def set_display_name(self, username: str, name: str | None) -> None:
+        # A profile edit must not change auth_version or overwrite credentials.
+        try:
+            self.client.update(index=self.index, id=username, body={"doc": {"display_name": name}})
+        except Exception:
+            raise StorageError("cannot update display name") from None
 
     def active_usernames(self) -> list[str]:
         """Only return account names, including legacy admins without an enabled field."""

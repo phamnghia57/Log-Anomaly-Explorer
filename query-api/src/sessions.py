@@ -117,21 +117,31 @@ class SessionRepository:
             raise jwt.InvalidTokenError("Invalid account")
         return record
 
+    def verified_refresh_record(self, token: str, claims: dict, users) -> dict:
+        record = self.validate(claims, users)
+        if not hmac.compare_digest(record["_source"]["refresh_hash"], token_hash(token)):
+            # Only a signed refresh JWT reaches here. Random input cannot revoke a session.
+            self.revoke(claims["sid"])
+            raise jwt.InvalidTokenError("Refresh token reused")
+        return record
+
+    def rotate(self, sid: str, record: dict, version: str) -> tuple[dict, str, datetime]:
+        """Rotate a verified session in place without extending its absolute expiry."""
+        source = record["_source"]
+        expires = datetime.fromisoformat(source["expires_at"])
+        if expires <= datetime.now(timezone.utc) or source.get("revoked_at"):
+            raise jwt.InvalidTokenError("Invalid session")
+        arguments = {"sid": sid, "auth_version": version, "session_expires_at": expires}
+        replacement = create_refresh_token(source["username"], **arguments)
+        access = create_access_token(source["username"], **arguments)
+        self._replace(sid, record, {**source, "auth_version": version, "refresh_hash": token_hash(replacement)})
+        return access, replacement, expires
+
     def refresh(self, token: str, claims: dict, users) -> tuple[dict, str, datetime]:
         for _ in range(4):
-            record = self.validate(claims, users)
-            source = record["_source"]
-            if not hmac.compare_digest(source["refresh_hash"], token_hash(token)):
-                # Only a signed refresh JWT reaches here. Random input cannot revoke a session.
-                self.revoke(claims["sid"])
-                raise jwt.InvalidTokenError("Refresh token reused")
-            expires = datetime.fromisoformat(source["expires_at"])
-            arguments = {"sid": claims["sid"], "auth_version": claims["ver"], "session_expires_at": expires}
-            replacement = create_refresh_token(claims["sub"], **arguments)
-            access = create_access_token(claims["sub"], **arguments)
+            record = self.verified_refresh_record(token, claims, users)
             try:
-                self._replace(claims["sid"], record, {**source, "refresh_hash": token_hash(replacement)})
-                return access, replacement, expires
+                return self.rotate(claims["sid"], record, claims["ver"])
             except ConflictError:
                 continue  # Re-read; never overwrite a concurrent revoke or rotation.
         raise StorageError("session update contention")

@@ -94,7 +94,8 @@ test("keeps an in-flight reply with its original episode when a recurrence chang
   const prompt = panel.getByPlaceholder("Hỏi về nguyên nhân, cách sửa…");
   await expect(panel.getByText(/Hội thoại theo đợt #1/)).toBeVisible();
   await prompt.fill("Câu hỏi cho đợt một");
-  await panel.getByRole("button", { name: "Lịch sử hội thoại của cụm" }).click();
+  await panel.getByRole("button", { name: "Lịch sử trò chuyện" }).click();
+  await panel.getByRole("button", { name: /Lịch sử cũ/ }).click();
   await expect(panel.getByText("Hội thoại được lưu trước khi tách đợt")).toBeVisible();
   await expect(prompt).toHaveCount(0);
   await panel.getByRole("button", { name: "Về hội thoại theo đợt" }).click();
@@ -130,7 +131,9 @@ test("keeps an in-flight reply with its original episode when a recurrence chang
   releaseFirstRead();
   await expect(panel.getByText("Đợt đã đóng · Chỉ đọc")).toBeVisible();
   await expect(prompt).toHaveCount(0);
-  await page.getByRole("button", { name: /^Đợt hiện tại/ }).click();
+  await panel.getByRole("button", { name: "Lịch sử trò chuyện" }).click();
+  await panel.getByRole("button", { name: /^Đợt hiện tại/ }).click();
+  await expect(page.getByRole("button", { name: /^Đợt hiện tại/ })).toHaveAttribute("aria-pressed", "true");
   await expect(prompt).toHaveValue("Tin nháp riêng của đợt hai");
 
   await page.reload();
@@ -142,6 +145,27 @@ test("keeps an in-flight reply with its original episode when a recurrence chang
   await expect(panel.getByText(reply.content!, { exact: true })).toBeVisible();
   expect(reads).toContain(null);
   expect(reads).toContain(second.episode_id);
+});
+
+test("displays saved senders, unknown authors and AI labels for the selected episode", async ({ page }) => {
+  const { saved, state } = await mockConversations(page);
+  state.current = second;
+  saved.set(first.episode_id, [
+    { role: "user", content: "Hỏi trước khi cập nhật", created_at: first.window_from },
+    { role: "user", content: "Kiểm tra log", created_at: first.window_from,
+      author: { username: "manhpd", display_name: "Mạnh" } },
+    reply,
+  ]);
+  await page.goto(`/clusters/${clusterId}`);
+  await page.getByRole("button", { name: "Mở AI Assistant" }).click();
+  const panel = page.getByRole("region", { name: "Điều tra với AI Assistant" });
+  await panel.getByRole("button", { name: "Lịch sử trò chuyện" }).click();
+  await panel.getByRole("button", { name: /^Đợt #1 · Đã đóng/ }).click();
+  const log = panel.getByRole("log");
+  await expect(log).toContainText("Mạnh (@manhpd)");
+  await expect(log).toContainText("Không rõ người gửi");
+  await expect(log).toContainText("AI Assistant");
+  await expect(page.getByRole("heading", { name: "Đợt #1 · Đã đóng" })).toBeVisible();
 });
 
 test("handles load errors and a closed-episode conflict without falling back to cluster chat", async ({ page }) => {
@@ -183,7 +207,8 @@ test("opens legacy chat read-only when the current episode is unavailable", asyn
   const panel = page.getByRole("region", { name: "Điều tra với AI Assistant" });
   await expect(panel.getByText(/Chưa xác định được đợt hiện tại/)).toBeVisible();
   expect(reads).toEqual([]);
-  await panel.getByRole("button", { name: "Lịch sử hội thoại của cụm" }).click();
+  await panel.getByRole("button", { name: "Lịch sử trò chuyện" }).click();
+  await panel.getByRole("button", { name: /Lịch sử cũ/ }).click();
   await expect(panel.getByText("Hội thoại được lưu trước khi tách đợt")).toBeVisible();
   await expect(panel.getByRole("button", { name: "Gửi câu hỏi" })).toHaveCount(0);
   expect([...new Set(reads)]).toEqual([null]);

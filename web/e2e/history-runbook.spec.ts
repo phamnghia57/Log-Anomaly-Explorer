@@ -1,4 +1,4 @@
-import { expect, test } from "@playwright/test";
+import { expect, test } from "./mock-session-test";
 
 test("dashboard renders score history and opens the runbook without navigating away", async ({ page }, testInfo) => {
   const now = new Date().toISOString();

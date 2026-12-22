@@ -6,7 +6,7 @@
 // hinh qua bien moi truong (VITE_API_BASE_URL), khong hardcode.
 
 import {
-  authGeneration, clearSession, getSession, loginSession, refreshSession,
+  authGeneration, clearRejectedSession, clearSession, getSession, loginSession, refreshSession,
   SESSION_EXPIRED_MESSAGE, useAuthStore,
 } from "./auth";
 import { API_BASE_URL, ApiError } from "./api-base";
@@ -161,7 +161,7 @@ export interface TriagePage {
 export const loginAdmin = loginSession;
 
 // Client chi nhan cac duong dan Query API, khong nhan URL tuy y/URL Jaeger.
-type QueryPath = "/search" | "/search/aggregations" | "/clusters" | `/clusters/${string}`
+type QueryPath = "/auth/profile" | "/search" | "/search/aggregations" | "/clusters" | `/clusters/${string}`
   | `/assistant/clusters/${string}/conversation` | `/assistant/clusters/${string}/conversation/messages`;
 
 // `consume` thay cho res.json() khi response khong phai JSON (vd. SSE cua
@@ -203,6 +203,7 @@ async function queryJson<T>(path: QueryPath, params?: Record<string, string | un
       res = await fetch(url.toString(), {
         headers: {
           Authorization: `Bearer ${session.token}`,
+          ...(path === "/auth/profile" ? { "X-CSRF-Protection": "1" } : {}),
           ...(payload ? { "Content-Type": "application/json" } : {}),
           ...(consume ? { Accept: "text/event-stream" } : {}),
         },
@@ -220,7 +221,7 @@ async function queryJson<T>(path: QueryPath, params?: Record<string, string | un
       session = latest && latest.token !== session.token ? latest : await refreshSession(true);
       continue;
     }
-    clearSession("expired");
+    await clearRejectedSession(session.token);
     throw new ApiError(SESSION_EXPIRED_MESSAGE, 401);
   }
   if (!res.ok) {
@@ -231,6 +232,16 @@ async function queryJson<T>(path: QueryPath, params?: Record<string, string | un
   // Request cu co the hoan tat sau logout/doi tai khoan; khong dua data do vao cache moi.
   checkSession(session.session_id);
   return body;
+}
+
+export interface Profile { username: string; display_name: string }
+
+export function getProfile(signal?: AbortSignal) {
+  return queryJson<Profile>("/auth/profile", undefined, signal);
+}
+
+export function updateProfile(displayName: string) {
+  return queryJson<Profile>("/auth/profile", undefined, undefined, { display_name: displayName }, "PATCH");
 }
 
 export interface SearchParams {
@@ -403,6 +414,7 @@ export interface AssistantToolCall {
 
 export interface AssistantMessage {
   role: AssistantRole;
+  author?: Profile;
   content: string | null;
   created_at: string;
   tool_calls?: AssistantToolCall[];

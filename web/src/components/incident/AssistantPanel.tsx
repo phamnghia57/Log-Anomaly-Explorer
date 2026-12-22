@@ -10,6 +10,7 @@ import { Input } from "@/components/ui/input";
 import { Skeleton } from "@/components/ui/skeleton";
 import { AssistantAnswer, ReferenceChip } from "./AssistantAnswer";
 import { useAssistantThreads } from "./use-assistant-threads";
+import { EpisodePicker, type EpisodePickerProps } from "./IncidentEpisodes";
 
 const TOOL_LABELS: Record<string, string> = {
   get_cluster_history: "Đang xem xu hướng anomaly score…",
@@ -34,9 +35,19 @@ function MessageBubble({ message, episode, isStreaming = false }: {
   if (!message.content) return null;
 
   const isUser = message.role === "user";
+  const author = message.author;
   const createdAt = message.created_at;
   return (
     <div className={isUser ? "ml-auto w-fit max-w-[90%]" : "min-w-0"}>
+      <div className={`mb-1 text-xs font-medium wrap-anywhere ${isUser ? "text-right" : "text-primary"}`}>
+        {!isUser ? "AI Assistant" : author?.username ? (
+          <><bdi>{author.display_name || author.username}</bdi>
+            {author.display_name && author.display_name !== author.username && (
+              <span className="font-normal text-muted-foreground"> (@<bdi>{author.username}</bdi>)</span>
+            )}
+          </>
+        ) : isStreaming ? "Bạn" : "Không rõ người gửi"}
+      </div>
       <div className={`text-sm leading-relaxed wrap-anywhere ${
         isUser ? "rounded-2xl rounded-br-sm bg-primary px-3 py-2 whitespace-pre-wrap text-primary-foreground" : ""
       }`}>
@@ -64,19 +75,25 @@ function EpisodeWindow({ episode }: { episode: IncidentEpisode }) {
   );
 }
 
-export function AssistantPanel({ clusterId, episode, archived = false }: {
-  clusterId: string; episode?: IncidentEpisode; archived?: boolean;
+export function AssistantPanel({ legacy, onLegacy, ...picker }: EpisodePickerProps & {
+  legacy: boolean; onLegacy: () => void;
 }) {
+  const { clusterId, current, selected } = picker;
+  const archived = Boolean(selected);
+  const episode = selected ?? current ?? undefined;
   const threads = useAssistantThreads(clusterId);
   const episodeId = episode?.episode_id;
-  const [mode, setMode] = useState({ episodeId, legacy: false });
-  if (mode.episodeId !== episodeId) setMode({ episodeId, legacy: false });
-  const legacy = mode.episodeId === episodeId && mode.legacy;
+  const [historyOpen, setHistoryOpen] = useState(false);
+  const historyButton = useRef<HTMLButtonElement>(null);
+  function closeHistory() {
+    setHistoryOpen(false);
+    historyButton.current?.focus({ preventScroll: true });
+  }
   const [view, setView] = useState<"initial" | "open" | "minimized">("initial");
   const open = view === "open";
   const launcher = useRef<HTMLButtonElement>(null);
   const panel = useRef<HTMLElement>(null);
-  const minimize = () => setView("minimized");
+  const minimize = () => { setHistoryOpen(false); setView("minimized"); };
   useLayoutEffect(() => {
     if (view === "open") panel.current?.focus({ preventScroll: true });
     if (view === "minimized") launcher.current?.focus({ preventScroll: true });
@@ -94,7 +111,12 @@ export function AssistantPanel({ clusterId, episode, archived = false }: {
     )}
     {view !== "initial" && (
       <section ref={panel} aria-labelledby="assistant-heading" tabIndex={-1}
-        onKeyDown={(event) => { if (event.key === "Escape" && !event.defaultPrevented) minimize(); }}
+        onKeyDown={(event) => {
+          if (event.key === "Escape" && !event.defaultPrevented) {
+            if (historyOpen) closeHistory();
+            else minimize();
+          }
+        }}
         className={`fixed right-2 bottom-2 z-30 h-[min(42rem,calc(100dvh-1rem))] w-[min(30rem,calc(100vw-1rem))] flex-col overflow-hidden rounded-2xl border bg-card text-card-foreground shadow-2xl outline-none sm:right-6 sm:bottom-6 sm:max-h-[calc(100dvh-3rem)] ${open ? "flex" : "hidden"}`}>
         <div className="shrink-0 space-y-2 border-b bg-muted/30 px-4 py-3">
           <div className="flex items-center gap-1.5">
@@ -102,16 +124,21 @@ export function AssistantPanel({ clusterId, episode, archived = false }: {
               <span className="grid size-8 shrink-0 place-items-center rounded-xl bg-primary text-primary-foreground"><Bot className="size-5" /></span>
               <span><span className="sr-only">Điều tra với </span>AI Assistant</span>
             </h2>
-            <Button type="button" variant="ghost" size="sm" aria-pressed={legacy}
-              aria-label={legacy ? "Về hội thoại theo đợt" : "Lịch sử hội thoại của cụm"}
-              onClick={() => setMode({ episodeId, legacy: !legacy })}>
-              <History />{legacy ? "Quay lại" : "Lịch sử cụm"}
+            <Button ref={historyButton} type="button" variant={historyOpen ? "secondary" : "ghost"} size="sm"
+              aria-expanded={historyOpen} aria-label="Lịch sử trò chuyện"
+              onClick={() => setHistoryOpen(!historyOpen)}>
+              <History />Lịch sử
             </Button>
             <Button type="button" variant="ghost" size="icon" aria-label="Thu nhỏ AI Assistant" onClick={minimize}>
               <Minus />
             </Button>
           </div>
-          {legacy ? <p className="text-xs text-muted-foreground">Hội thoại của cụm · Chỉ đọc</p>
+          {legacy ? <div className="flex items-center justify-between text-xs text-muted-foreground">
+            Lịch sử cũ · Chỉ đọc
+            <Button type="button" variant="link" size="sm" onClick={() => { picker.onSelect(selected); closeHistory(); }}>
+              Về hội thoại theo đợt
+            </Button>
+          </div>
             : episode && (
               <div className="space-y-1.5 text-xs">
                 <div className="flex flex-wrap items-center gap-1.5">
@@ -125,6 +152,17 @@ export function AssistantPanel({ clusterId, episode, archived = false }: {
               </div>
             )}
         </div>
+        {historyOpen && (
+          <div className="max-h-[40%] shrink-0 space-y-3 overflow-y-auto overscroll-contain border-b p-3">
+            <EpisodePicker {...picker} legacy={legacy} onSelect={(row) => { picker.onSelect(row); closeHistory(); }} />
+            <div className="border-t pt-2">
+              <Button type="button" size="sm" variant={legacy ? "secondary" : "ghost"} aria-pressed={legacy}
+                onClick={() => { onLegacy(); closeHistory(); }}>
+                <History />Lịch sử cũ · Chỉ đọc
+              </Button>
+            </div>
+          </div>
+        )}
         {legacy || episode ? (
           <AssistantThread key={legacy ? "cluster" : `episode:${episodeId}`} clusterId={clusterId}
             episode={legacy ? undefined : episode} threads={threads} open={open}
@@ -147,8 +185,10 @@ function AssistantThread({ clusterId, episode, threads, readOnly, open }: {
   open: boolean;
 }) {
   const episodeId = episode?.episode_id;
-  const { data, isLoading, isError, isFetching, refetch } = useAssistantConversation(clusterId, episodeId);
   const { draft, turn, error } = threads.get(episodeId);
+  const { data, isLoading, isError, isFetching, refetch } = useAssistantConversation(
+    clusterId, episodeId, open && !readOnly && !turn,
+  );
   const listRef = useRef<HTMLDivElement>(null);
   const followTop = useRef<number | null>(null);
   const messages = data?.messages ?? [];

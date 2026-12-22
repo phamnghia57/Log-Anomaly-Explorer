@@ -1,4 +1,4 @@
-import { expect, test } from "@playwright/test";
+import { expect, test } from "./mock-session-test";
 import type { ClusterRecord } from "../src/lib/api";
 import { triagePath, triageResponse } from "./triage-fixture";
 

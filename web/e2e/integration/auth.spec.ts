@@ -1,3 +1,4 @@
+import { randomBytes } from "node:crypto";
 import { expect, test, type Page } from "@playwright/test";
 
 const STORAGE_KEY = "log-anomaly-explorer.auth";
@@ -15,6 +16,22 @@ async function login(page: Page, destination = "/search") {
   await expect(page).toHaveURL(destination);
   return result.json() as Promise<{ token: string; expires_at: string; session_id: string }>;
 }
+
+test("profile defaults to the login name, persists edits and resets on blank", async ({ page }) => {
+  await login(page);
+  const trigger = page.getByRole("button", { name: "Menu quản trị" });
+  const username = process.env.AUTH_E2E_USERNAME!;
+  await expect(trigger).toContainText(username);
+  for (const name of ["Phạm Đức Mạnh", ""]) {
+    await trigger.click();
+    await page.getByRole("menuitem", { name: "Chỉnh sửa hồ sơ" }).click();
+    await page.getByLabel("Tên hiển thị", { exact: true }).fill(name);
+    await page.getByRole("button", { name: "Lưu thay đổi" }).click();
+    await expect(trigger).toContainText(name || username);
+    await page.reload();
+    await expect(trigger).toContainText(name || username);
+  }
+});
 
 test("login uses HttpOnly cookie through proxy; logout revokes copied access", async ({ page, context }) => {
   const access = await login(page);
@@ -78,13 +95,75 @@ test("access expiry automatically refreshes without sending the user to login", 
 
 test("auth POST rejects cross-site and missing CSRF headers through proxy", async ({ request }) => {
   const data = { username: process.env.AUTH_E2E_USERNAME, password: process.env.AUTH_E2E_PASSWORD };
-  for (const path of ["login", "refresh", "logout"]) {
+  for (const path of ["login", "refresh", "logout", "password"]) {
     const response = await request.post(`/api/auth/${path}`, { data });
     expect(response.status()).toBe(403);
     expect(response.headers()["cache-control"]).toBe("no-store");
     const foreign = await request.post(`/api/auth/${path}`, { data,
       headers: { "X-CSRF-Protection": "1", Origin: "https://evil.example" } });
     expect(foreign.status()).toBe(403);
+  }
+});
+
+test("changing password keeps tabs of this session but revokes a separate browser", async ({
+  page, context, browser, baseURL,
+}) => {
+  test.setTimeout(60_000);
+  const oldPassword = process.env.AUTH_E2E_PASSWORD!;
+  const next = randomBytes(32).toString("base64url");
+  const remote = await browser.newContext({ baseURL });
+  const headers = { "X-CSRF-Protection": "1" };
+  let changedPassword = false;
+  const signIn = async (password: string) => remote.request.post("/api/auth/login", {
+    data: { username: process.env.AUTH_E2E_USERNAME, password }, headers,
+  });
+  try {
+    const independent = await signIn(oldPassword);
+    expect(independent.ok()).toBe(true);
+    const { session_id } = await login(page);
+    const tab = await context.newPage();
+    await tab.goto("/search");
+    await expect(tab.getByRole("heading", { name: "Search log" })).toBeVisible();
+    await page.getByRole("button", { name: "Menu quản trị" }).click();
+    await page.getByRole("menuitem", { name: "Đổi mật khẩu" }).click();
+    const dialog = page.getByRole("dialog");
+    const submit = dialog.getByRole("button", { name: "Đổi mật khẩu" });
+    await dialog.getByLabel("Mật khẩu hiện tại").fill(oldPassword);
+    await dialog.getByLabel("Mật khẩu mới", { exact: true }).fill(next);
+    await dialog.getByLabel("Xác nhận mật khẩu mới").fill("mismatch");
+    await submit.click();
+    await expect(dialog.getByRole("alert")).toContainText("không khớp");
+    await dialog.getByLabel("Xác nhận mật khẩu mới").fill(next);
+    const changed = page.waitForResponse((res) => res.url().endsWith("/api/auth/password"));
+    await submit.click();
+    const response = await changed;
+    changedPassword = response.ok();
+    expect(response.status()).toBe(200);
+    expect((await response.json()).session_id).toBe(session_id);
+    await expect(dialog).toBeHidden();
+    // Wait for the second tab's cookie rotation to finish before navigating either tab.
+    const synced = await tab.waitForResponse((res) => res.url().endsWith("/api/auth/refresh"));
+    expect((await synced.json()).session_id).toBe(session_id);
+    for (const active of [tab, page]) {
+      await active.reload();
+      await expect(active.getByRole("heading", { name: "Search log" })).toBeVisible();
+    }
+    expect((await remote.request.post("/api/auth/refresh", { headers, data: {} })).status()).toBe(401);
+    expect((await signIn(oldPassword)).status()).toBe(401);
+  } finally {
+    try {
+      if (changedPassword) {
+        const loginWithNew = await signIn(next);
+        expect(loginWithNew.status()).toBe(200);
+        const reset = await remote.request.post("/api/auth/password", {
+          headers: { ...headers, Authorization: `Bearer ${(await loginWithNew.json()).token}` },
+          data: { current_password: next, new_password: oldPassword },
+        });
+        expect(reset.status()).toBe(200);
+      }
+    } finally {
+      await remote.close();
+    }
   }
 });
 

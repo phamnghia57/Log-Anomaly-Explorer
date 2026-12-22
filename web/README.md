@@ -34,7 +34,8 @@ frontend (không có API route/BFF).
   "Tracing / Jaeger" bên dưới), và nút **AI Assistant** ở góc dưới bên phải. Chat theo đợt đang xem.
   Bấm dấu trừ hoặc Esc trong chat để thu nhỏ. Bấm ID hoặc tên tệp để xem và sao chép giá trị đầy đủ.
   Mốc giờ có múi giờ xác định hiển thị theo giờ trình duyệt. **Xem bản gốc** để đối chiếu câu trả lời AI.
-  Đợt đã đóng và mục **Lịch sử hội thoại của cụm** chỉ để đọc. Khi đổi đợt, tin nháp và
+  Chọn **Lịch sử** để đổi đợt đồng thời ở Assistant và Incident View. Đợt đã đóng và mục
+  **Lịch sử cũ** (tin chưa gắn đợt) chỉ để đọc. Khi đổi đợt, tin nháp và
   câu trả lời đang nhận vẫn thuộc đợt ban đầu.
 - **Search log** (`/search`) — lọc theo `service`, `trace_id`, từ khoá, thời gian; đồng bộ 2 chiều
   với URL (mọi bộ lọc và `page`, 100 log/trang) để có thể deep-link/chia sẻ link kết quả.
