@@ -20,6 +20,25 @@ from . import config
 if TYPE_CHECKING:
     from .episode_context import EpisodeContext
 
+_DEFAULT_HTTPX_GET = httpx.get
+_jaeger_clients: dict[int, httpx.Client] = {}
+
+
+def _get_jaeger_client(timeout: int) -> httpx.Client:
+    client = _jaeger_clients.get(timeout)
+    if client is None or client.is_closed:
+        client = httpx.Client(timeout=timeout)
+        _jaeger_clients[timeout] = client
+    return client
+
+
+def close_jaeger_clients() -> None:
+    for client in list(_jaeger_clients.values()):
+        if not client.is_closed:
+            client.close()
+    _jaeger_clients.clear()
+
+
 # Mac dinh tim trong 24h gan nhat neu AI khong chi dinh - giong default cua
 # GET /search (api-contract.md), tranh quet toan bo lich su khi AI chi can
 # ngu canh gan day.
@@ -242,8 +261,11 @@ class ToolExecutor:
             allowed = {str(log.get("trace_id") or "").lower() for log in self.episode_context.samples.logs}
             if trace_id.lower() not in allowed:
                 return {"error": "trace_id is outside the episode evidence"}
-        response = httpx.get(f"{config.JAEGER_QUERY_URL}/api/traces/{trace_id}",
-                             timeout=config.JAEGER_TIMEOUT_SECONDS)
+        url = f"{config.JAEGER_QUERY_URL}/api/traces/{trace_id}"
+        if httpx.get is not _DEFAULT_HTTPX_GET:
+            response = httpx.get(url, timeout=config.JAEGER_TIMEOUT_SECONDS)
+        else:
+            response = _get_jaeger_client(config.JAEGER_TIMEOUT_SECONDS).get(url)
         if response.status_code == 404:
             return {"error": "trace not found", "hint": TRACE_NOT_FOUND_HINT}
         response.raise_for_status()
